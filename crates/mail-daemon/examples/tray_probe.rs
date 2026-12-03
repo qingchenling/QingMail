@@ -1,11 +1,14 @@
 //! 仅在 dbus-run-session 私有会话里运行，不替换用户桌面 watcher。
 use mail_daemon::{Command, Tray};
+use mail_protocol::{Command as Rpc, Reply, transport::Client};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, mpsc},
+    thread,
+    time::{Duration, Instant},
 };
 use zbus::{
-    blocking::{Proxy, connection::Builder},
+    blocking::{Connection, Proxy, connection::Builder},
     zvariant::{OwnedValue, Value},
 };
 
@@ -25,6 +28,34 @@ impl Watcher {
         self.0.lock().unwrap().host
     }
 }
+
+fn start_watcher(state: Arc<Mutex<State>>) -> Connection {
+    Builder::session()
+        .unwrap()
+        .name("org.kde.StatusNotifierWatcher")
+        .unwrap()
+        .serve_at("/StatusNotifierWatcher", Watcher(state))
+        .unwrap()
+        .build()
+        .unwrap()
+}
+
+fn wait_for_tray(client: &Client, expected: &str) {
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        if let Ok(Reply::Status(status)) = client.request(Rpc::Status)
+            && status.tray_status.contains(expected)
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "expected tray status: {expected}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn main() {
     assert_eq!(
         std::env::var("QINGMAIL_TEST_PRIVATE_BUS").as_deref(),
@@ -37,14 +68,7 @@ fn main() {
         "missing watcher must not claim a tray"
     );
     let state = Arc::new(Mutex::new(State::default()));
-    let bus = Builder::session()
-        .unwrap()
-        .name("org.kde.StatusNotifierWatcher")
-        .unwrap()
-        .serve_at("/StatusNotifierWatcher", Watcher(state.clone()))
-        .unwrap()
-        .build()
-        .unwrap();
+    let bus = start_watcher(state.clone());
     assert!(
         Tray::start(tx.clone()).is_err(),
         "watcher with no host must not claim availability"
@@ -90,7 +114,57 @@ fn main() {
         Command::Quit
     );
     drop(tray);
+    drop(menu);
+    drop(item);
+    bus.release_name("org.kde.StatusNotifierWatcher").unwrap();
     println!(
         "PASS: missing watcher; missing host; registered item properties/icon; menu layout; activate/open; menu quit (6 checks, private session bus)"
+    );
+
+    let root = tempfile::tempdir().unwrap();
+    let mut config = mail_daemon::ipc::Config::isolated(root.path().join("daemon")).unwrap();
+    config.tray = true;
+    let client = Client::new(config.runtime_root.clone());
+    let server = thread::spawn(move || {
+        mail_daemon::ipc::Server::start(config)
+            .unwrap()
+            .run()
+            .unwrap();
+    });
+    wait_for_tray(&client, "后台将重试");
+
+    let delayed = Arc::new(Mutex::new(State::default()));
+    let watcher = start_watcher(delayed.clone());
+    wait_for_tray(&client, "桌面未提供托盘宿主");
+    assert!(delayed.lock().unwrap().items.is_empty());
+    delayed.lock().unwrap().host = true;
+    wait_for_tray(&client, "后台托盘已注册");
+    assert_eq!(delayed.lock().unwrap().items.len(), 1);
+
+    // Replace the watcher before the daemon's next check.
+    watcher
+        .release_name("org.kde.StatusNotifierWatcher")
+        .unwrap();
+    let replacement = Arc::new(Mutex::new(State {
+        host: true,
+        ..State::default()
+    }));
+    let _replacement = start_watcher(replacement.clone());
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while replacement.lock().unwrap().items.is_empty() {
+        assert!(Instant::now() < deadline, "replacement did not get a tray");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        delayed.lock().unwrap().items,
+        replacement.lock().unwrap().items
+    );
+    assert!(matches!(
+        client.request(Rpc::PrepareShutdown),
+        Ok(Reply::Acknowledged)
+    ));
+    server.join().unwrap();
+    println!(
+        "PASS: daemon registered after a delayed watcher/host and registered again after replacement"
     );
 }

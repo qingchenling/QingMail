@@ -1,14 +1,26 @@
 //! 最小 StatusNotifierItem + DBusMenu。可用性由 watcher/host 决定，不伪装注册成功。
 use crate::Command;
-use std::{collections::HashMap, sync::mpsc::SyncSender};
+use std::{
+    collections::HashMap,
+    sync::mpsc::{Receiver, RecvTimeoutError, SyncSender},
+    time::Duration,
+};
 use zbus::{
-    blocking::{Connection, Proxy, connection::Builder},
+    blocking::{
+        Connection, Proxy, connection::Builder, fdo::DBusProxy, proxy::Builder as ProxyBuilder,
+    },
+    names::OwnedUniqueName,
+    proxy::CacheProperties,
     zvariant::{OwnedObjectPath, OwnedValue, Value},
 };
 
 pub struct Tray {
-    _connection: Connection,
+    connection: Connection,
+    name: String,
+    watcher_owner: Option<OwnedUniqueName>,
 }
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 struct Item {
     queue: SyncSender<Command>,
 }
@@ -154,10 +166,16 @@ impl Menu {
 impl Tray {
     /// 在后台线程调用。没有宿主时保持可恢复入口（再次启动/命令行），界面明确说明。
     pub fn start(queue: SyncSender<Command>) -> Result<Self, String> {
+        let mut tray = Self::export(queue)?;
+        tray.register()?;
+        Ok(tray)
+    }
+
+    fn export(queue: SyncSender<Command>) -> Result<Self, String> {
         let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
         let connection = Builder::session()
             .map_err(|e| e.to_string())?
-            .method_timeout(std::time::Duration::from_secs(2))
+            .method_timeout(Duration::from_secs(2))
             .name(name.as_str())
             .map_err(|e| e.to_string())?
             .serve_at(
@@ -171,24 +189,69 @@ impl Tray {
             .map_err(|e| e.to_string())?
             .build()
             .map_err(|e| e.to_string())?;
-        let watcher = Proxy::new(
-            &connection,
-            "org.kde.StatusNotifierWatcher",
-            "/StatusNotifierWatcher",
-            "org.kde.StatusNotifierWatcher",
-        )
-        .map_err(|e| e.to_string())?;
+        Ok(Self {
+            connection,
+            name,
+            watcher_owner: None,
+        })
+    }
+
+    fn register(&mut self) -> Result<(), String> {
+        let previous_owner = self.watcher_owner.take();
+        let bus = DBusProxy::new(&self.connection).map_err(|e| e.to_string())?;
+        let owner = bus
+            .get_name_owner(WATCHER.try_into().expect("valid watcher name"))
+            .map_err(|e| e.to_string())?;
+        // Use the unique name so a replacement watcher cannot receive an old registration.
+        let watcher = ProxyBuilder::<Proxy<'_>>::new(&self.connection)
+            .destination(owner.clone())
+            .and_then(|builder| builder.path(WATCHER_PATH))
+            .and_then(|builder| builder.interface(WATCHER))
+            .and_then(|builder| builder.cache_properties(CacheProperties::No).build())
+            .map_err(|e| e.to_string())?;
         let host: bool = watcher
             .get_property("IsStatusNotifierHostRegistered")
             .map_err(|e| e.to_string())?;
         if !host {
             return Err("桌面未提供托盘宿主".into());
         }
-        watcher
-            .call::<_, _, ()>("RegisterStatusNotifierItem", &(name.as_str(),))
-            .map_err(|e| e.to_string())?;
-        Ok(Self {
-            _connection: connection,
-        })
+        if previous_owner.as_ref() != Some(&owner) {
+            watcher
+                .call::<_, _, ()>("RegisterStatusNotifierItem", &(self.name.as_str(),))
+                .map_err(|e| e.to_string())?;
+        }
+        self.watcher_owner = Some(owner);
+        Ok(())
+    }
+
+    pub(crate) fn watch(
+        queue: SyncSender<Command>,
+        stop: Receiver<()>,
+        interval: Duration,
+        mut publish: impl FnMut(String),
+    ) {
+        let mut tray = None;
+        let mut previous_status = String::new();
+        loop {
+            let result = match &mut tray {
+                Some(item) => Self::register(item),
+                None => Self::export(queue.clone()).and_then(|mut item| {
+                    let result = item.register();
+                    tray = Some(item);
+                    result
+                }),
+            };
+            let status = match result {
+                Ok(()) => "后台托盘已注册".into(),
+                Err(error) => format!("托盘暂不可用，后台将重试：{error}；再次启动可打开前台"),
+            };
+            if status != previous_status {
+                publish(status.clone());
+                previous_status = status;
+            }
+            if stop.recv_timeout(interval) != Err(RecvTimeoutError::Timeout) {
+                break;
+            }
+        }
     }
 }

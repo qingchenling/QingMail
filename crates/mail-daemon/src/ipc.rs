@@ -209,10 +209,13 @@ impl Server {
     /// 固定工作线程和有限等待队列；客户端断开不停止后台，不自动重放业务请求。
     pub fn run(mut self) -> io::Result<()> {
         let (tray_queue, tray_commands) = mpsc::sync_channel(16);
-        let (tray_result, tray_receive) = mpsc::sync_channel(1);
+        let (tray_status, tray_receive) = mpsc::channel();
+        let (tray_stop, tray_wait) = mpsc::channel();
         if self.tray_enabled {
             thread::spawn(move || {
-                let _ = tray_result.send(crate::Tray::start(tray_queue));
+                crate::Tray::watch(tray_queue, tray_wait, Duration::from_secs(5), |status| {
+                    let _ = tray_status.send(status);
+                });
             });
         }
         let notification_requests = crate::notifications::OpenIntents::default();
@@ -226,7 +229,6 @@ impl Server {
         if let Some(service) = Arc::get_mut(&mut self.service) {
             service.notification_status = notifications.status.clone();
         }
-        let mut tray = None;
         let mut exit_intent = false;
         let (sender, receiver) = mpsc::sync_channel::<UnixStream>(WAITING_CONNECTIONS);
         let receiver = Arc::new(Mutex::new(receiver));
@@ -248,20 +250,12 @@ impl Server {
             }
             let result = (|| {
                 while !self.service.stopped.load(Ordering::Acquire) {
-                    if let Ok(result) = tray_receive.try_recv() {
+                    if let Some(status) = tray_receive.try_iter().last() {
                         *self
                             .service
                             .tray_status
                             .lock()
-                            .unwrap_or_else(|e| e.into_inner()) = match result {
-                            Ok(item) => {
-                                tray = Some(item);
-                                "后台托盘已注册".into()
-                            }
-                            Err(e) => {
-                                format!("托盘不可用：{e}；再次启动打开前台，--quit 可停止后台")
-                            }
-                        };
+                            .unwrap_or_else(|e| e.into_inner()) = status;
                     }
                     if let Some(target) = notification_requests.take() {
                         let _ = self.service.open_mail(target);
@@ -330,6 +324,7 @@ impl Server {
             result
         });
         // 退出已确认：先同时发出停止/读取取消信号，避免等待某个 join 时其他任务继续联网。
+        drop(tray_stop);
         self.service.drafts.request_stop();
         self.service.downloads.request_stop();
         self.service.operations.request_stop();
