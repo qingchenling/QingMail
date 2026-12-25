@@ -14,6 +14,7 @@ members = [
 version = "1.0.2"
 edition = "2024"
 rust-version = "1.98"
+license = "GPL-3.0-only"
 
 [workspace.dependencies]
 # 内部 crate：依赖方向见主文档 §3.1、§8.1，后台核心不得依赖 UI。

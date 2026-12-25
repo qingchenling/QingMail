@@ -1,6 +1,6 @@
 # QingMail Arch 安装包
 
-1.0.2 使用数据库 schema23、IPC v4，包含 Outlook / Hotmail 与 Microsoft 365 浏览器授权、草稿共用布局、可选发送副本与服务器删除同步；从1.0.0（schema19 / IPC v2）升级时必须配套更新前后台。包含配套 UI/daemon、主窗口整合、草稿列表与删除、同步状态自动刷新及 M3E 动效。项目尚未选定许可证，NOTICE 和 LicenseRef-Unspecified 不构成再分发授权；本次只构建安装包，不执行公开发布。
+1.0.2 使用数据库 schema23、IPC v4，包含 Outlook / Hotmail 与 Microsoft 365 浏览器授权、草稿共用布局、可选发送副本与服务器删除同步；从1.0.0（schema19 / IPC v2）升级时必须配套更新前后台。包含配套 UI/daemon、主窗口整合、草稿列表与删除、同步状态自动刷新及 M3E 动效。项目采用 GNU GPL-3.0-only 许可证。
 
 ## 构建与安装
 

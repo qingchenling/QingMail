@@ -4,8 +4,8 @@ pkgver=@VERSION@
 pkgrel=1
 pkgdesc='Native IMAP/SMTP email client for Linux'
 arch=('x86_64')
-# No project license has been chosen. This metadata does not grant distribution rights.
-license=('LicenseRef-Unspecified')
+# SPDX-License-Identifier: GPL-3.0-only
+license=('GPL-3.0-only')
 depends=('glibc' 'gcc-libs' 'openssl' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11'
          'wayland' 'vulkan-icd-loader' 'fontconfig' 'freetype2' 'dbus'
          'ca-certificates' 'xdg-utils')

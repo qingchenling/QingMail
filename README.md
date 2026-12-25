@@ -1,52 +1,104 @@
+<div align="center">
+
+<img src="packaging/assets/org.qingmail.QingMail.svg" width="80" alt="QingMail logo" />
+
 # QingMail
 
-Linux 原生邮件客户端，Rust + GPUI Kit + gpui-kit-material（Material Design 3 Expressive），优先支持 Arch Linux / Hyprland / Wayland。使用通用 IMAP/SMTP，不依赖 Electron 或 WebView。
+**基于 Rust + GPUI 的 Linux 原生 Material 3 Expressive 邮箱客户端**
 
-当前版本 **1.0.2**。支持多账号与统一收件箱、本地搜索、按需阅读与附件下载、离线操作、本地及服务器草稿、显式确认发送、后台常驻、桌面通知和可选自启动。写信、账号、设置及状态入口整合在主窗口，采用 M3E 动效；已知限制和未覆盖场景见文档。
+[![Rust](https://img.shields.io/badge/Rust-1.98%2B-orange?logo=rust)](https://www.rust-lang.org/)
+[![Platform](https://img.shields.io/badge/Platform-Linux%20%2F%20Wayland-blue?logo=linux)](https://wayland.freedesktop.org/)
+[![Version](https://img.shields.io/badge/Version-1.0.2-purple)](docs/发行说明.md)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-green.svg)](LICENSE)
 
-1.0.1 新增 Outlook / Hotmail 与 Microsoft 365 的浏览器 OAuth 登录（已内置 QingMail 应用 ID）、草稿共用布局、默认关闭的发送副本开关和服务器删除同步；使用schema21 / IPC v4，从1.0.0升级需配套更新前后台。具体见 [发行说明](docs/发行说明.md)。
+无 Electron · 无 WebView · 通用 IMAP / SMTP · 离线优先 · 多账号统一收件箱
 
-## 构建与运行
+</div>
 
-已验证 Rust 1.100.0；依赖由 Cargo.lock 锁定。系统构建依赖和运行条件见 [Arch 使用说明](packaging/arch/README.md)。
+---
+
+## 简介
+
+QingMail 是一款面向 Linux 桌面（优先适配 Arch Linux / Hyprland / Wayland）的原生邮件客户端，使用 **Rust**、**GPUI Kit** 和 **gpui-kit-material**（Material 3 Expressive）构建，采用前后台分离架构（`mail-ui` + `mail-daemon`），专注于简洁阅读、安全收发与流畅的原生桌面体验。
+
+## 核心特性
+
+- **多账号与统一收件箱** — 支持添加多个通用 IMAP/SMTP 账号以及 Outlook / Hotmail / Microsoft 365（浏览器 OAuth 登录，见 [Outlook 邮箱接入](docs/Outlook邮箱接入.md)），支持按账号目录浏览或统一收件箱聚合视图。
+- **Material 3 Expressive 原生界面** — 全窗口整合写信、草稿、账号与设置界面，使用原生 M3E 组件（Extended FAB、Segmented/Tabs、FilterChip、Switch、Checkbox、LinearProgress、Tooltip、LoadingIndicator）及浅色/深色主题与减少动态选项。
+- **安全与离线优先** — 本地 SQLite 缓存、离线操作队列、按需加载邮件正文与附件；凭据统一交由系统 Secret Service（如 `gnome-keyring`）保管，绝不以明文落盘。
+- **防误发状态机** — 显式确认后才提交发送，禁止自动重发，严格区分成功、失败与不确定状态。
+- **后台常驻与桌面集成** — 支持关闭前台窗口后后台继续同步、桌面新邮件通知（支持隐私分级）以及可选的登录后自启动。
+
+## 架构概览
+
+```text
+crates/
+├── mail-core        核心域模型、类型与发送状态机
+├── mail-protocol    前后台 IPC v4 协议定义与传输
+├── mail-content     邮件/HTML/CSS 安全解析与简化阅读树
+├── mail-storage     SQLite 离线存储、索引、搜索与操作队列
+├── mail-service     IMAP/SMTP 协议同步、账号检查与系统密钥库
+├── mail-daemon      后台守护进程（同步调度、发送、通知、自启动）
+└── mail-ui          GPUI + gpui-kit-material 原生桌面前端
+```
+
+## 运行环境要求
+
+- **操作系统**：Linux（优先支持 Arch Linux）
+- **显示协议**：Wayland + 匹配 GPU 的 Vulkan 驱动
+- **系统服务**：会话 D-Bus、可解锁的 Secret Service（`org.freedesktop.secrets`）
+- **字体建议**：`noto-fonts`、`noto-fonts-cjk`
+
+## 快速开始
+
+### 从源码构建与运行
+
+依赖由 `Cargo.lock` 精确锁定，确保 `mail-ui` 与 `mail-daemon` 处于同一目录：
 
 ```sh
+git clone https://github.com/qingchenling/QingMail.git
+cd QingMail
+
 cargo build --release --locked -p mail-ui -p mail-daemon
 ./target/release/mail-ui
 ```
 
-点击“写邮件”在主窗口右侧编辑；关闭写信或选择邮件会先保存草稿再返回阅读。发件账号、草稿切换与保存状态位于编辑区底部，发送仍需明确确认。
-
-邮件列表滚动接近底部时自动追加本地缓存，加载失败可重试；较早的服务器索引仍从更多菜单按需同步。左下角诊断日志默认隐藏，可在设置中开启并记住选择。
-
-前后台需放在同一目录。首次启动自动连接或启动后台，每次打开应用请求一次合并同步。关闭主窗口会保存编辑内容并退出前台，后台继续；使用“保存并退出”停止两个进程。需要 Wayland、匹配 GPU 的 Vulkan 驱动、会话 D-Bus 和 Secret Service。普通运行沿用系统图形及电源配置。
-
-默认使用正式 XDG 数据目录，配置账号后可真实收发邮件。隔离验证按 [开发与验证](docs/开发与验证.md) 操作，勿将正式数据目录用作测试夹具。
-
-微软账号注册与接入见 [Outlook 使用说明](docs/Outlook邮箱接入.md)。应用ID已内置，已完成模拟测试，门户配置及真实微软兼容待验收。
-
-## Arch 安装包
+### 构建 Arch Linux 安装包
 
 ```sh
 python3 tools/build_arch_package.py --output dist/arch-1.0.2
 ```
 
-输出目录须不存在。工具只构建，不自动安装。升级前先保存并退出前后台；卸载保留用户数据与凭据。详细步骤见 [安装与升级说明](packaging/arch/README.md)。
+输出目录必须不存在。该工具仅生成安装包与校验文件，不会自动安装或修改系统状态。升级前请先在 QingMail 中选择 **“保存并退出”** 以确保前后台进程完全退出，再自行执行：
 
-## 文档入口
+```sh
+sudo pacman -U /绝对路径/qingmail-1.0.2-1-x86_64.pkg.tar.zst
+```
 
-| 文档 | 用途 |
+卸载会保留用户数据（`$XDG_DATA_HOME/qingmail`、`$XDG_CONFIG_HOME/qingmail`、`$XDG_CACHE_HOME/qingmail`）及系统密钥库凭据。完整说明见 [Arch 安装包文档](packaging/arch/README.md)。
+
+## 测试与验证
+
+```sh
+cargo test -p mail-ui
+cargo check --workspace --all-targets
+```
+
+隔离测试环境与探针用法详见 [开发与验证](docs/开发与验证.md)，切勿将正式 XDG 数据目录用作测试夹具。
+
+## 文档
+
+| 文档 | 说明 |
 | --- | --- |
-| [项目状态](docs/项目状态.md) | 当前交付、待验收边界与后续范围 |
-| [发行说明](docs/发行说明.md) | 当前界面、升级方式及交付范围 |
-| [主交接文档](项目构建与开发交接文档.md) | 需求、架构约束、构建与验收基线 |
-| [模块复用说明](docs/项目全貌与模块复用说明.md) | 代码入口、职责和扩展方法 |
-| [开发与验证](docs/开发与验证.md) | 测试工具、隔离方式、GPUI 使用约束 |
-| [验证记录与已知限制](docs/验证记录与已知限制.md) | 实测来源、尚未覆盖的场景与产品限制 |
-| [ADR](docs/adr/) | 长期有效的技术决策；冲突时优先于基线 |
-| [多账号与 IPC 规格](docs/design/P3-001-多账号离线与IPC设计.md) | 离线、资源、草稿及缓存边界 |
-| [桌面集成规格](docs/design/P4-001-日常使用与桌面集成设计.md) | 通知、自启动、性能与安装规范 |
+| [项目状态](docs/项目状态.md) | 当前交付状态、待验收项与后续规划 |
+| [发行说明](docs/发行说明.md) | 版本变更、升级方式与交付范围 |
+| [模块复用说明](docs/项目全貌与模块复用说明.md) | 代码结构、模块职责与扩展指南 |
+| [Outlook 邮箱接入](docs/Outlook邮箱接入.md) | 微软 OAuth 登录与配置说明 |
+| [开发与验证](docs/开发与验证.md) | 隔离验证方式、测试工具与 GPUI 约束 |
+| [验证记录与已知限制](docs/验证记录与已知限制.md) | 实测范围与已知限制 |
+| [架构决策记录 (ADR)](docs/adr/) | 长期有效的关键技术决策 |
+| [设计规格](docs/design/) | 多账号离线 IPC 与桌面集成设计 |
 
-界面逐轮说明已合并到发行说明；长期 ADR、设计规格、维护工具及关键验证证据保留。旧安装包、预览图和构建中间产物已清理。
+## 许可证
 
-仓库尚未选定项目许可证；包内保留 NOTICE，公开分发与许可证审查未完成。
+本项目基于 **GNU General Public License v3.0 only (`GPL-3.0-only`)** 开源，完整条款见 [LICENSE](LICENSE)。

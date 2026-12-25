@@ -1,7 +1,5 @@
 QingMail 1.0.2
 
-The repository has not selected a project license. LicenseRef-Unspecified is
-packaging metadata only; it does not grant permission to publish or redistribute
-this project or its dependencies. Building an installation package does not
-change the licensing status.
-Project licensing and dependency license review remain P5 release work.
+This project is licensed under the GNU General Public License v3.0 only
+(SPDX-License-Identifier: GPL-3.0-only). See the LICENSE file in the source
+repository for the full license text.
