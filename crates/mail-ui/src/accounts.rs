@@ -57,6 +57,8 @@ pub(super) struct Accounts {
     form_initialized: bool,
     editing: Option<AccountId>,
     impact: Option<(AccountId, mail_storage::AccountImpact)>,
+    hovered_account: Option<AccountId>,
+    account_epoch: u64,
 }
 pub(super) fn open(cx: &mut App) {
     crate::lifecycle::open_page(crate::mailbox::Page::Accounts, cx);
@@ -98,6 +100,8 @@ impl Accounts {
             form_initialized: false,
             editing: None,
             impact: None,
+            hovered_account: None,
+            account_epoch: 0,
         };
         this._subscriptions = this
             .inputs
@@ -712,6 +716,9 @@ impl Accounts {
             return;
         }
         self.form_initialized = true;
+        if self.editing.as_ref() != Some(&account) {
+            self.account_epoch += 1;
+        }
         self.authentication = settings.imap.authentication;
         self.editing = Some(account.clone());
         self.impact = None;

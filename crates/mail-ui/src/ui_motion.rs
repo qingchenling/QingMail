@@ -71,13 +71,40 @@ pub(crate) fn color(
     )
 }
 
-/// Use logical destination IDs, never save revisions, polling results or time.
+/// Unified M3E Fade-Through for in-pane content switches (folder, email, account detail).
+/// Uses pure FastEffects opacity so sibling panes never jitter in mixed directions.
 pub(crate) fn page<E: IntoElement + Styled + 'static>(
     id: impl Into<ElementId>,
     view: E,
     cx: &App,
 ) -> AnyElement {
-    entrance(id, view, 12., cx)
+    entrance(
+        id.into(),
+        view,
+        0.,
+        0.,
+        MotionToken::FastSpatial,
+        MotionToken::FastEffects,
+        cx,
+    )
+}
+
+/// Unified M3E top-level Fade-Through for Mail <-> Settings / Accounts.
+/// Pure DefaultEffects opacity cross-fade without jarring sideways slides.
+pub(crate) fn shared_axis<E: IntoElement + Styled + 'static>(
+    id: impl Into<ElementId>,
+    view: E,
+    cx: &App,
+) -> AnyElement {
+    entrance(
+        id.into(),
+        view,
+        0.,
+        0.,
+        MotionToken::DefaultSpatial,
+        MotionToken::DefaultEffects,
+        cx,
+    )
 }
 
 pub(crate) fn enter<E: IntoElement + Styled + 'static>(
@@ -86,19 +113,33 @@ pub(crate) fn enter<E: IntoElement + Styled + 'static>(
     cx: &App,
 ) -> AnyElement {
     // Keep form fields stationary to preserve pointer targeting and IME.
-    entrance(id, view, 0., cx)
+    entrance(
+        id.into(),
+        view,
+        0.,
+        0.,
+        MotionToken::FastSpatial,
+        MotionToken::FastEffects,
+        cx,
+    )
 }
 
 fn entrance<E: IntoElement + Styled + 'static>(
-    id: impl Into<ElementId>,
+    id: ElementId,
     view: E,
-    distance: f32,
+    dy: f32,
+    dx: f32,
+    spatial_token: MotionToken,
+    effects_token: MotionToken,
     cx: &App,
 ) -> AnyElement {
     ViewElement::new(Entrance {
-        id: id.into(),
+        id,
         view,
-        distance,
+        dy,
+        dx,
+        spatial_token,
+        effects_token,
         reduced: reduced(cx),
     })
     .into_any_element()
@@ -107,7 +148,10 @@ fn entrance<E: IntoElement + Styled + 'static>(
 struct Entrance<E> {
     id: ElementId,
     view: E,
-    distance: f32,
+    dy: f32,
+    dx: f32,
+    spatial_token: MotionToken,
+    effects_token: MotionToken,
     reduced: bool,
 }
 impl<E: IntoElement + Styled + 'static> RenderOnce for Entrance<E> {
@@ -127,9 +171,9 @@ impl<E: IntoElement + Styled + 'static> RenderOnce for Entrance<E> {
         if completed {
             return self.view.into_any_element();
         }
-        let effects = motion::curve(MotionToken::DefaultEffects);
-        let spatial = motion::curve(MotionToken::DefaultSpatial);
-        let duration = if self.distance == 0. {
+        let effects = motion::curve(self.effects_token);
+        let spatial = motion::curve(self.spatial_token);
+        let duration = if self.dy == 0. && self.dx == 0. {
             effects.duration()
         } else {
             effects.duration().max(spatial.duration())
@@ -142,7 +186,8 @@ impl<E: IntoElement + Styled + 'static> RenderOnce for Entrance<E> {
                 let offset = spatial.ease()(t * seconds / spatial.duration().as_secs_f32());
                 view.opacity(opacity.clamp(0., 1.))
                     .relative()
-                    .top(px(self.distance * (1. - offset)))
+                    .top(px(self.dy * (1. - offset)))
+                    .left(px(self.dx * (1. - offset)))
             })
             .into_any_element()
     }

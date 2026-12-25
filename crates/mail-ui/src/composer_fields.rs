@@ -200,15 +200,15 @@ impl Composer {
         {
             let address = address.to_owned();
             let removed = address.clone();
+            let entity = cx.entity();
             row = row.child(
-                MaterialButton::new(format!("chip-{index}-{address}"))
-                    .variant(ButtonVariant::Tonal)
-                    .button_size(ButtonSize::ExtraSmall)
-                    .child(format!("{address} ×"))
+                InputChip::new(format!("chip-{index}-{address}"), address)
                     .disabled(self.loading || self.closing || self.send_locked())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.remove_recipient(index, &removed, window, cx);
-                    })),
+                    .on_remove("移除收件人", move |window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.remove_recipient(index, &removed, window, cx);
+                        });
+                    }),
             );
         }
         row
@@ -257,18 +257,24 @@ impl Composer {
                     .is_focused(window);
             let row = div()
                 .px_4()
-                .py_1()
-                .border_b_1()
-                .border_color(theme::color(ColorRole::OUTLINE_VARIANT))
+                .py(px(6.))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .child(div().w(px(54.)).flex_none().text_sm().child(label))
+                        .gap_3()
+                        .child(
+                            div()
+                                .w(px(48.))
+                                .flex_none()
+                                .text_size(px(13.))
+                                .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
+                                .child(label),
+                        )
                         .when(editing, |row| {
                             row.child(
                                 TextField::new(("draft-header", index), &self.header_inputs[index])
+                                    .outlined()
                                     .density(TextFieldDensity::Compact)
                                     .placeholder(if index == 3 {
                                         "填写主题"

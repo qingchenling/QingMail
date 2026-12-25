@@ -86,24 +86,93 @@ impl Composer {
         );
         MaterialMenu::new("compose-more-menu").items(items)
     }
+    fn header_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let disabled = self.edit_disabled();
+        div()
+            .h(px(64.))
+            .flex_none()
+            .px_4()
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_b_1()
+            .border_color(theme::color(ColorRole::OUTLINE_VARIANT))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(16.))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(if self.workspace_folder.is_some() {
+                        "编辑草稿"
+                    } else {
+                        "写邮件"
+                    }),
+            )
+            .child(
+                MaterialButton::new("check-send")
+                    .variant(ButtonVariant::Filled)
+                    .shape(ButtonShape::Round)
+                    .icon(icon("send"))
+                    .child("发送")
+                    .button_size(ButtonSize::ExtraSmall)
+                    .disabled(
+                        disabled
+                            || self.importing
+                            || self.account_scope.is_none()
+                            || self
+                                .send_tasks
+                                .iter()
+                                .any(|t| t.state != mail_core::SendState::Failed),
+                    )
+                    .on_click(cx.listener(|this, _, w, cx| this.check_send(w, cx))),
+            )
+            .when(self.workspace_folder.is_some(), |row| {
+                row.child(
+                    tool("delete-draft", "delete", "删除草稿（同步服务器）")
+                        .disabled(disabled || self.saving || self.importing)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm_delete = !this.confirm_delete;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                tool(
+                    "close-compose",
+                    "close",
+                    if self.workspace_folder.is_some() {
+                        "保存草稿并关闭编辑"
+                    } else {
+                        "保存草稿并返回阅读"
+                    },
+                )
+                .button_size(ButtonSize::ExtraSmall)
+                .disabled(self.closing)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.workspace_folder.is_some() {
+                        this.close_selection(window, cx);
+                    } else {
+                        this.request_close(cx);
+                    }
+                })),
+            )
+    }
     fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let disabled = self.edit_disabled();
-        let mut row = div()
-            .min_h(px(64.))
-            .flex_none()
-            .px_3()
-            .py_2()
+        let mut pill = div()
             .flex()
             .items_center()
             .gap_1()
             .flex_wrap()
-            .border_b_1()
-            .border_color(theme::color(ColorRole::OUTLINE_VARIANT));
+            .px_2()
+            .py(px(3.))
+            .rounded_full()
+            .bg(theme::color(ColorRole::SURFACE_CONTAINER_HIGH));
         for (id, symbol, label) in [
             ("bold", "format_bold", "粗体 · Ctrl+B"),
             ("italic", "format_italic", "斜体 · Ctrl+I"),
         ] {
-            row = row.child(
+            pill = pill.child(
                 tool(id, symbol, label)
                     .toggle(true)
                     .selected(self.format_active(id, cx))
@@ -112,7 +181,7 @@ impl Composer {
                     .on_click(cx.listener(move |this, _, w, cx| this.format(id, w, cx))),
             );
         }
-        row = row.child(
+        pill = pill.child(
             tool("link", "link", "添加链接")
                 .toggle(true)
                 .selected(self.show_link)
@@ -128,7 +197,7 @@ impl Composer {
                 ("bullet", "format_list_bulleted", "项目列表"),
                 ("quote", "format_quote", "引用"),
             ] {
-                row = row.child(
+                pill = pill.child(
                     tool(id, symbol, label)
                         .toggle(true)
                         .selected(self.format_active(id, cx))
@@ -138,92 +207,46 @@ impl Composer {
                 );
             }
         }
-        row.child(
-            tool("undo", "undo", "撤销 · Ctrl+Z")
-                .button_size(ButtonSize::ExtraSmall)
-                .disabled(disabled || self.session.borrow().undo.is_empty())
-                .on_click(cx.listener(|this, _, w, cx| this.history(false, w, cx))),
-        )
-        .child(
-            tool("redo", "redo", "重做 · Ctrl+Shift+Z")
-                .button_size(ButtonSize::ExtraSmall)
-                .disabled(disabled || self.session.borrow().redo.is_empty())
-                .on_click(cx.listener(|this, _, w, cx| this.history(true, w, cx))),
-        )
-        .child(
-            tool("add-draft-attachment", "attach_file", "添加附件")
-                .button_size(ButtonSize::ExtraSmall)
-                .disabled(disabled || self.importing)
-                .on_click(cx.listener(|this, _, _, cx| this.add_attachment(cx))),
-        )
-        .child(
-            MenuPopup::new(
-                "compose-more",
-                tool("compose-more-button", "more_vert", "更多写信操作").on_click(cx.listener(
-                    |this, event: &ClickEvent, _, cx| {
-                        if matches!(event, ClickEvent::Keyboard(_)) {
-                            this.more_open = !this.more_open;
-                            cx.notify();
-                        }
-                    },
-                )),
-                self.more_menu(compact, cx),
+        pill = pill
+            .child(
+                tool("undo", "undo", "撤销 · Ctrl+Z")
+                    .button_size(ButtonSize::ExtraSmall)
+                    .disabled(disabled || self.session.borrow().undo.is_empty())
+                    .on_click(cx.listener(|this, _, w, cx| this.history(false, w, cx))),
             )
-            .open(self.more_open)
-            .close_on_activate(true)
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                this.more_open = *open;
-                cx.notify();
-            })),
-        )
-        .child(div().flex_1())
-        .child(
-            MaterialButton::new("check-send")
-                .variant(ButtonVariant::Filled)
-                .icon(icon("send"))
-                .child("发送")
-                .button_size(ButtonSize::ExtraSmall)
-                .disabled(
-                    disabled
-                        || self.importing
-                        || self.account_scope.is_none()
-                        || self
-                            .send_tasks
-                            .iter()
-                            .any(|t| t.state != mail_core::SendState::Failed),
+            .child(
+                tool("redo", "redo", "重做 · Ctrl+Shift+Z")
+                    .button_size(ButtonSize::ExtraSmall)
+                    .disabled(disabled || self.session.borrow().redo.is_empty())
+                    .on_click(cx.listener(|this, _, w, cx| this.history(true, w, cx))),
+            )
+            .child(
+                tool("add-draft-attachment", "attach_file", "添加附件")
+                    .button_size(ButtonSize::ExtraSmall)
+                    .disabled(disabled || self.importing)
+                    .on_click(cx.listener(|this, _, _, cx| this.add_attachment(cx))),
+            )
+            .child(
+                MenuPopup::new(
+                    "compose-more",
+                    tool("compose-more-button", "more_vert", "更多写信操作")
+                        .button_size(ButtonSize::ExtraSmall)
+                        .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                            if matches!(event, ClickEvent::Keyboard(_)) {
+                                this.more_open = !this.more_open;
+                                cx.notify();
+                            }
+                        })),
+                    self.more_menu(compact, cx),
                 )
-                .on_click(cx.listener(|this, _, w, cx| this.check_send(w, cx))),
-        )
-        .child(
-            tool(
-                "close-compose",
-                "close",
-                if self.workspace_folder.is_some() {
-                    "保存草稿并关闭编辑"
-                } else {
-                    "保存草稿并返回阅读"
-                },
-            )
-            .button_size(ButtonSize::ExtraSmall)
-            .disabled(self.closing)
-            .on_click(cx.listener(|this, _, window, cx| {
-                if this.workspace_folder.is_some() {
-                    this.close_selection(window, cx);
-                } else {
-                    this.request_close(cx);
-                }
-            })),
-        )
-        .when(self.workspace_folder.is_some(), |row| {
-            row.child(
-                tool("delete-draft", "delete", "删除草稿（同步服务器）")
-                    .disabled(disabled || self.saving || self.importing)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_delete = !this.confirm_delete;
-                        cx.notify();
-                    })),
-            )
-        })
+                .open(self.more_open)
+                .close_on_activate(true)
+                .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                    this.more_open = *open;
+                    cx.notify();
+                })),
+            );
+        div().flex_none().px_4().py_2().flex().items_center().child(pill)
     }
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
@@ -413,7 +436,7 @@ impl Render for Composer {
                 }
             }))
             .child(TextSelectionLayer)
-            .child(self.toolbar(compact, cx))
+            .child(self.header_bar(cx))
             .when(self.confirm_delete, |root| {
                 root.child(motion::enter(
                     "draft-delete-enter",
@@ -439,6 +462,7 @@ impl Render for Composer {
                 )
             })
             .child(self.fields_toolbar(window, cx))
+            .child(self.toolbar(compact, cx))
             .when(self.show_link, |root| {
                 root.child(motion::enter(
                     "compose-link-enter",
@@ -450,6 +474,7 @@ impl Render for Composer {
                         .gap_2()
                         .child(
                             TextField::new("link-url", &self.link)
+                                .outlined()
                                 .density(TextFieldDensity::Compact)
                                 .placeholder("链接地址")
                                 .disabled(self.edit_disabled())
@@ -483,9 +508,13 @@ impl Render for Composer {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .px_5()
-                    .py_4()
-                    .text_size(px(18.))
+                    .mx_4()
+                    .mb_2()
+                    .px_4()
+                    .py_3()
+                    .rounded(px(8.))
+                    .bg(theme::color(ColorRole::SURFACE_CONTAINER_LOW))
+                    .text_size(px(16.))
                     .font_family(self.font_family.clone())
                     .capture_action(cx.listener(|this, _: &Undo, w, cx| {
                         this.history(false, w, cx);

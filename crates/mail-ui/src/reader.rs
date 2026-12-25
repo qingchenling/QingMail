@@ -1,7 +1,7 @@
 //! 复用安全阅读组件：合成验证与按需下载的邮件均使用同一受控文档。
 use crate::{
     reply::ReplyMode,
-    ui::{icon, quiet, tool},
+    ui::{icon, quiet},
 };
 use gpui_kit::{
     App, Bounds, Context, Entity, Image, ImageFormat, ImageSource, KeyDownEvent, Render,
@@ -386,6 +386,7 @@ impl Reader {
         .detach();
     }
 
+    #[allow(dead_code)]
     fn clear_copies(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -639,70 +640,50 @@ impl Render for Reader {
         }
         let toolbar = div()
             .flex()
-            .flex_wrap()
             .items_center()
-            .gap_1()
+            .gap_3()
             .child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .text_size(px(12.))
-                    .bg(theme::color(ColorRole::SECONDARY_CONTAINER))
-                    .text_color(theme::color(ColorRole::ON_SECONDARY_CONTAINER))
-                    .child(if self.plain {
-                        "纯文本"
-                    } else {
-                        "简化阅读"
-                    }),
-            )
-            .child(
-                quiet(
-                    "plain-toggle",
-                    if self.plain {
-                        "简化阅读"
-                    } else {
-                        "纯文本"
-                    },
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.plain = !this.plain;
-                    this.refresh_text(cx);
-                })),
-            )
-            .child(
-                tool("font-smaller", "text_decrease", "缩小字号")
-                    .button_size(ButtonSize::ExtraSmall)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.font_size = (this.font_size - 2.).max(12.);
-                        let mut preferences = crate::settings::prefs(cx);
-                        preferences.reader_font = this.font_size;
-                        crate::settings::set(cx, preferences);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                tool("font-larger", "text_increase", "放大字号")
-                    .button_size(ButtonSize::ExtraSmall)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.font_size = (this.font_size + 2.).min(28.);
-                        let mut preferences = crate::settings::prefs(cx);
-                        preferences.reader_font = this.font_size;
-                        crate::settings::set(cx, preferences);
-                        cx.notify();
-                    })),
+                crate::ui::segmented_track()
+                    .child(
+                        MaterialButton::new("mode-simplified")
+                            .variant(if !self.plain {
+                                ButtonVariant::Tonal
+                            } else {
+                                ButtonVariant::Text
+                            })
+                            .shape(ButtonShape::Round)
+                            .button_size(ButtonSize::ExtraSmall)
+                            .child("简化阅读")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.plain {
+                                    this.plain = false;
+                                    this.refresh_text(cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        MaterialButton::new("mode-plain")
+                            .variant(if self.plain {
+                                ButtonVariant::Tonal
+                            } else {
+                                ButtonVariant::Text
+                            })
+                            .shape(ButtonShape::Round)
+                            .button_size(ButtonSize::ExtraSmall)
+                            .child("纯文本")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if !this.plain {
+                                    this.plain = true;
+                                    this.refresh_text(cx);
+                                }
+                            })),
+                    ),
             )
             .child(
                 quiet("browser-copy", "在浏览器中打开")
                     .icon(icon("open_in_new"))
                     .disabled(self.busy)
                     .on_click(cx.listener(|this, _, _, cx| this.browser_copy(cx))),
-            )
-            .child(
-                tool("clear-copies", "cleaning_services", "清理浏览器副本")
-                    .button_size(ButtonSize::ExtraSmall)
-                    .disabled(self.busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.clear_copies(cx))),
             );
         let samples = div()
             .id("content-samples")
@@ -749,16 +730,11 @@ impl Render for Reader {
                         .border_b_1()
                         .border_color(theme::color(ColorRole::OUTLINE_VARIANT))
                         .child(
-                            div()
-                                .w(px(44.))
-                                .h(px(44.))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(theme::color(ColorRole::SECONDARY_CONTAINER))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon("person")),
+                            Avatar::new("reader-sender-avatar", self.content.sender.clone())
+                                .monogram(crate::ui::single_initial(&crate::ui::sender_name(
+                                    &self.content.sender,
+                                )))
+                                .size(40.),
                         )
                         .child(
                             div()
@@ -802,9 +778,10 @@ impl Render for Reader {
                         .when(!self.content.date_text.is_empty(), |header| {
                             header.child(
                                 div()
-                                    .text_size(px(11.))
+                                    .flex_none()
+                                    .text_size(px(12.))
                                     .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
-                                    .child(self.content.date_text.clone()),
+                                    .child(crate::ui::friendly_date_text(&self.content.date_text)),
                             )
                         }),
                 )
@@ -945,13 +922,19 @@ impl Render for Reader {
                 }))
             })
             .child(div().flex().flex_1().min_h_0().child(samples).child(body))
-            .child(
-                div()
-                    .px_6()
-                    .py_2()
-                    .text_size(px(11.0))
-                    .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
-                    .child(self.status.clone()),
+            .when(
+                !self.embedded
+                    || (!self.status.is_empty() && !self.status.starts_with("已打开缓存邮件")),
+                |root| {
+                    root.child(
+                        div()
+                            .px_6()
+                            .py_2()
+                            .text_size(px(11.0))
+                            .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(self.status.clone()),
+                    )
+                },
             )
     }
 }

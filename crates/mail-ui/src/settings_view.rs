@@ -29,16 +29,11 @@ fn described_switch(
 ) -> impl IntoElement {
     MaterialTooltip::plain(format!("{id}-description"), description)
         .show_delay(Duration::from_millis(350))
-        .trigger(switch)
+        .trigger(switch.icons(SwitchIcons::Selected))
 }
 
 fn option_group() -> gpui_kit::Div {
-    div()
-        .flex()
-        .gap_1()
-        .p_1()
-        .rounded_full()
-        .bg(theme::color(ColorRole::SURFACE_CONTAINER))
+    crate::ui::segmented_track()
 }
 
 impl Render for Settings {
@@ -354,9 +349,11 @@ impl Render for Settings {
             desktop = desktop.child(note("正在读取通知设置…"));
         }
         desktop = desktop.child(
-            quiet("desktop-refresh", "刷新通知状态")
-                .disabled(self.desktop_busy)
-                .on_click(cx.listener(|this, _, _, cx| this.desktop_command(None, cx))),
+            div().flex().items_center().child(
+                quiet("desktop-refresh", "刷新通知状态")
+                    .disabled(self.desktop_busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.desktop_command(None, cx))),
+            ),
         );
         if !self.desktop_error.is_empty() {
             desktop = desktop.child(note(self.desktop_error.clone()));
@@ -401,9 +398,11 @@ impl Render for Settings {
             startup = startup.child(note("正在读取启动状态…"));
         }
         desktop = desktop.child(startup).child(
-            quiet("autostart-refresh", "刷新启动状态")
-                .disabled(self.autostart_busy)
-                .on_click(cx.listener(|this, _, _, cx| this.autostart_command(None, cx))),
+            div().flex().items_center().child(
+                quiet("autostart-refresh", "刷新启动状态")
+                    .disabled(self.autostart_busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.autostart_command(None, cx))),
+            ),
         );
 
         let diagnostics = page_card("诊断与关于");
@@ -460,18 +459,9 @@ impl Render for Settings {
             .flex()
             .flex_col()
             .gap_4()
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .justify_between()
-                    .gap_3()
-                    .child(div().text_size(px(26.)).child("设置"))
-                    .when_some(
-                        self.status.is_empty().then_some("偏好设置"),
-                        |row, status| row.child(note(status)),
-                    ),
-            )
+            .when(!self.status.is_empty(), |column| {
+                column.child(note(self.status.clone()))
+            })
             .child(
                 div()
                     .flex()

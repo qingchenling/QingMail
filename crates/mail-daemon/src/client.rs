@@ -25,6 +25,7 @@ fn run_cancellable(
         Err(_) => (),
     }
     let deadline = Instant::now() + Duration::from_secs(180);
+    let mut poll_ms = 12u64;
     while Instant::now() < deadline {
         if !writes && cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire)) {
             let _ = client.request(Command::CancelResource {
@@ -38,7 +39,10 @@ fn run_cancellable(
             Ok(Reply::Job {
                 result: Some(result),
             }) => return (*result).map_err(|e| e.message),
-            Ok(Reply::Job { result: None }) => std::thread::sleep(Duration::from_millis(150)),
+            Ok(Reply::Job { result: None }) => {
+                std::thread::sleep(Duration::from_millis(poll_ms));
+                poll_ms = (poll_ms * 3 / 2).min(100);
+            }
             _ if writes => {
                 return match client.request(Command::MutationResult {
                     mutation: request.id.clone(),

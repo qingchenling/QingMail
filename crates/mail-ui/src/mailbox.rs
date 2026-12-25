@@ -204,6 +204,12 @@ pub(super) enum Page {
     Settings,
     Drafts,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ActionScope {
+    Selected,
+    Checked,
+}
+
 pub(super) struct Mailbox {
     page: Page,
     pending_page: Option<Page>,
@@ -238,8 +244,7 @@ pub(super) struct Mailbox {
     cache: Option<FolderCache>,
     selected: Option<usize>,
     checked: HashSet<mail_core::MailUid>,
-    undo_flags: Option<(Vec<u32>, Option<bool>, Option<bool>)>,
-    confirm_delete: bool,
+    confirm_delete: Option<ActionScope>,
     history_exhausted: bool,
     quiet_reload: bool,
     restore_selected: Option<usize>,
@@ -264,9 +269,12 @@ pub(super) struct Mailbox {
     sync_revision: u64,
     filters_open: bool,
     more_open: bool,
-    message_more: bool,
     list_width: f32,
     resize_start: Option<(f32, f32)>,
+    hovered_row: Option<usize>,
+    divider_hovered: bool,
+    page_epoch: u64,
+    folder_epoch: u64,
     before: Option<u32>,
     busy: bool,
     list_exhausted: bool,
@@ -312,12 +320,11 @@ impl Mailbox {
             cache: None,
             selected: None,
             checked: HashSet::new(),
-            undo_flags: None,
-            confirm_delete: false,
+            confirm_delete: None,
             history_exhausted: false,
             quiet_reload: false,
             restore_selected: None,
-            search_text: cx.new(|cx| InputState::new(window, cx)),
+            search_text: cx.new(|cx| InputState::new(window, cx).placeholder("搜索本地邮件")),
             search_sender: cx.new(|cx| InputState::new(window, cx)),
             search_attachments: false,
             search_results: None,
@@ -338,9 +345,12 @@ impl Mailbox {
             sync_revision: 0,
             filters_open: false,
             more_open: false,
-            message_more: false,
             list_width: 420.0,
             resize_start: None,
+            hovered_row: None,
+            divider_hovered: false,
+            page_epoch: 0,
+            folder_epoch: 0,
             before: None,
             busy: false,
             list_exhausted: false,
@@ -586,9 +596,14 @@ impl Mailbox {
                 cx.new(|cx| crate::composer::Composer::new_workspace(account, folder, window, cx));
             self.install_editor(editor, window, cx);
         }
+        if self.page != page {
+            self.page_epoch += 1;
+        }
         self.page = page;
         self.more_open = false;
         self.resize_start = None;
+        self.hovered_row = None;
+        self.divider_hovered = false;
         cx.notify();
     }
     fn show_selected_drafts(&mut self, cx: &mut Context<Self>) {
@@ -685,7 +700,11 @@ impl Mailbox {
             && document.is_none()
             && self.account.as_ref().map(|(id, _)| id) == account.as_ref().map(|(id, _)| id);
         if !workspace {
-            self.page = Page::Mail;
+            if self.page != Page::Mail {
+            self.page_epoch += 1;
+        }
+        self.page = Page::Mail;
+        self.hovered_row = None;
         }
         self.pending_page = None;
         self.pane_generation += 1;
@@ -799,7 +818,11 @@ impl Mailbox {
     }
     fn leave_composer(&mut self, cx: &mut Context<Self>) {
         self.sent_confirmation = None;
+        if self.page != Page::Mail {
+            self.page_epoch += 1;
+        }
         self.page = Page::Mail;
+        self.hovered_row = None;
         self.pending_page = None;
         self.pane_generation += 1;
         self.pending_compose = None;
@@ -813,7 +836,11 @@ impl Mailbox {
         let sent_folder = details.copy.as_ref().map(|copy| copy.folder.as_str());
         self.pane_generation += 1;
         self.pending_compose = None;
+        if self.page != Page::Mail {
+            self.page_epoch += 1;
+        }
         self.page = Page::Mail;
+        self.hovered_row = None;
         self.pending_page = None;
         self.unified = false;
         self.search_results = None;
@@ -843,7 +870,7 @@ impl Mailbox {
         self.restore_uid = None;
         self.restore_selected = None;
         self.restore_count = 200;
-        self.confirm_delete = false;
+        self.confirm_delete = None;
         self.status = "邮件已提交；发送状态可在右下角查看".into();
         if self.selected_folder.is_some() {
             self.quiet_reload = false;
@@ -943,7 +970,11 @@ impl Mailbox {
         }
     }
     fn apply_notification(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Mail {
+            self.page_epoch += 1;
+        }
         self.page = Page::Mail;
+        self.hovered_row = None;
         self.pending_page = None;
         cx.notify();
         let Some(target) = self.notification_target.take() else {
@@ -1001,8 +1032,7 @@ impl Mailbox {
                         this.search_previous = None;
                         this.search_selected = None;
                         this.checked.clear();
-                        this.undo_flags = None;
-                        this.confirm_delete = false;
+                        this.confirm_delete = None;
                         this.list_exhausted = cache.as_ref().is_none_or(|c| c.messages.len() < 200);
                         this.list_load_failed = false;
                         this.restore_count = 200;
@@ -1040,7 +1070,11 @@ impl Mailbox {
         )
     }
     fn switch_account(&mut self, id: AccountId, folder: String, cx: &mut Context<Self>) {
+        if self.page != Page::Mail {
+            self.page_epoch += 1;
+        }
         self.page = Page::Mail;
+        self.hovered_row = None;
         self.pending_page = None;
         cx.notify();
         if self.busy {
@@ -1073,19 +1107,25 @@ impl Mailbox {
         }
     }
     fn select_unified(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Mail {
+            self.page_epoch += 1;
+        }
         self.page = Page::Mail;
+        self.hovered_row = None;
         self.pending_page = None;
         cx.notify();
         if self.busy {
             return;
         }
         self.sent_confirmation = None;
+        if !self.unified {
+            self.folder_epoch += 1;
+        }
         self.unified = true;
         self.selected_folder = None;
         self.search_scope = 2;
         self.selected = None;
         self.checked.clear();
-        self.undo_flags = None;
         self.search_results = None;
         self.search_previous = None;
         self.inbox_before = None;
@@ -1322,7 +1362,7 @@ impl Mailbox {
         self.sent_confirmation = None;
         self.leave_composer(cx);
         self.selected = Some(index);
-        self.confirm_delete = false;
+        self.confirm_delete = None;
         self.read_message(cx);
         self.mark_visible_mail_read(cx);
         cx.notify();
@@ -1334,7 +1374,11 @@ impl Mailbox {
         {
             editor.update(cx, |editor, cx| editor.request_close(cx));
         }
+        if self.page != Page::Mail {
+            self.page_epoch += 1;
+        }
         self.page = Page::Mail;
+        self.hovered_row = None;
         self.pending_page = None;
         cx.notify();
         if self.busy {
@@ -1358,6 +1402,9 @@ impl Mailbox {
         self.invalidate_read();
         self.restore_uid = restore_uid;
         self.narrow_detail = false;
+        if self.unified || self.selected_folder.as_deref() != Some(name.as_str()) {
+            self.folder_epoch += 1;
+        }
         self.unified = false;
         self.search_scope = 0;
         self.selected_folder = Some(name);
@@ -1367,8 +1414,7 @@ impl Mailbox {
         self.search_previous = None;
         self.search_selected = None;
         self.checked.clear();
-        self.undo_flags = None;
-        self.confirm_delete = false;
+        self.confirm_delete = None;
         self.history_exhausted = false;
         if self.selected_folder.as_deref().is_some_and(|name| {
             is_drafts_folder(name)
@@ -1927,7 +1973,11 @@ impl Mailbox {
                 .map(|copy| copy.folder.clone())
         });
         self.sent_confirmation = None;
+        if self.page != Page::Mail {
+            self.page_epoch += 1;
+        }
         self.page = Page::Mail;
+        self.hovered_row = None;
         self.pending_page = None;
         self.unified = false;
         self.search_results = None;
@@ -2105,45 +2155,133 @@ impl Mailbox {
         self.load_cache(cx);
     }
 
-    fn targets(&self) -> Vec<u32> {
-        if !self.checked.is_empty() {
-            return self.checked.iter().map(|location| location.uid).collect();
+    fn selected_message(&self) -> Option<&CachedMessage> {
+        self.selected.and_then(|index| self.messages().get(index))
+    }
+    fn checked_messages(&self) -> Vec<&CachedMessage> {
+        self.messages()
+            .iter()
+            .filter(|message| self.checked.contains(&message.location))
+            .collect()
+    }
+    fn all_messages_checked(&self) -> bool {
+        let messages = self.messages();
+        !messages.is_empty()
+            && messages
+                .iter()
+                .all(|message| self.checked.contains(&message.location))
+    }
+    fn scope_locations(&self, scope: ActionScope) -> Vec<mail_core::MailUid> {
+        match scope {
+            ActionScope::Selected => self.selected_location().cloned().into_iter().collect(),
+            ActionScope::Checked => self.checked.iter().cloned().collect(),
         }
-        self.selected
-            .and_then(|index| self.messages().get(index))
-            .map(|message| vec![message.location.uid])
-            .unwrap_or_default()
     }
     fn toggle_checked(&mut self, uid: mail_core::MailUid, cx: &mut Context<Self>) {
         if !self.checked.remove(&uid) {
             self.checked.insert(uid);
         }
-        self.confirm_delete = false;
+        self.confirm_delete = None;
         cx.notify();
     }
-    fn unified_action(
+    fn toggle_select_all(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.search_results.is_some() {
+            return;
+        }
+        if self.all_messages_checked() {
+            self.checked.clear();
+        } else {
+            self.checked = self
+                .messages()
+                .iter()
+                .map(|m| m.location.clone())
+                .collect();
+        }
+        self.confirm_delete = None;
+        cx.notify();
+    }
+    fn clear_checked(&mut self, cx: &mut Context<Self>) {
+        self.checked.clear();
+        self.confirm_delete = None;
+        cx.notify();
+    }
+    fn open_inline_in_window(&mut self, cx: &mut Context<Self>) {
+        if let Some(inline) = &self.inline {
+            let content = inline.content.clone();
+            let account = self
+                .accounts
+                .iter()
+                .find(|(id, _)| {
+                    inline
+                        .location
+                        .as_ref()
+                        .is_some_and(|loc| *id == loc.account)
+                })
+                .map(|(id, s)| (id.clone(), s.address.clone()))
+                .or_else(|| inline.account.clone());
+            cx.defer(move |cx| crate::reader::open_content(content, account, cx));
+        }
+    }
+    fn apply_optimistic_flags(
         &mut self,
+        locations: &[mail_core::MailUid],
+        seen: Option<bool>,
+        flagged: Option<bool>,
+    ) {
+        let apply = |messages: &mut [CachedMessage]| {
+            for message in messages {
+                if locations.contains(&message.location) {
+                    if let Some(seen) = seen {
+                        message.seen = seen;
+                    }
+                    if let Some(flagged) = flagged {
+                        message.flagged = flagged;
+                    }
+                }
+            }
+        };
+        if let Some(cache) = self.cache.as_mut() {
+            apply(&mut cache.messages);
+        }
+        if let Some(inbox) = self.inbox.as_mut() {
+            apply(&mut inbox.messages);
+        }
+    }
+    fn toggle_message_star(
+        &mut self,
+        location: mail_core::MailUid,
+        flagged: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_flags_locations(vec![location], None, Some(flagged), false, cx);
+    }
+    fn unified_action_locations(
+        &mut self,
+        locations: Vec<mail_core::MailUid>,
         flags: Option<(Option<bool>, Option<bool>)>,
         trash: bool,
+        clear_checked: bool,
         cx: &mut Context<Self>,
     ) {
         if self.busy {
             return;
         }
-        let locations: Vec<_> = if self.checked.is_empty() {
-            self.selected_location().cloned().into_iter().collect()
-        } else {
-            self.checked.iter().cloned().collect()
-        };
         if locations.is_empty() {
             return;
         }
+        if let Some((seen, flagged)) = flags {
+            self.apply_optimistic_flags(&locations, seen, flagged);
+        }
+        let moved_locations = if flags.is_none() {
+            locations.clone()
+        } else {
+            Vec::new()
+        };
         let store = self.store.clone();
         let accounts = self.accounts.clone();
         let catalogs = self.catalogs.clone();
         self.busy = true;
-        self.confirm_delete = false;
-        self.undo_flags = None;
+        self.confirm_delete = None;
         self.status = "正在分别处理各账号邮件…".into();
         let task = cx.background_executor().spawn(async move {
             store.ipc_client().ok_or("统一操作需要独立后台")?;
@@ -2224,7 +2362,13 @@ impl Mailbox {
             let result = task.await;
             let _ = entity.update(cx, |this, cx| {
                 this.busy = false;
-                this.checked.clear();
+                if clear_checked {
+                    this.checked.clear();
+                } else {
+                    for location in &moved_locations {
+                        this.checked.remove(location);
+                    }
+                }
                 this.status = match result {
                     Ok((n, errors)) => format!(
                         "已保存 {n} 封操作 · 待同步{}",
@@ -2245,17 +2389,54 @@ impl Mailbox {
         cx.notify();
     }
     fn apply_flags(&mut self, seen: Option<bool>, flagged: Option<bool>, cx: &mut Context<Self>) {
+        let scope = if self.checked.is_empty() {
+            ActionScope::Selected
+        } else {
+            ActionScope::Checked
+        };
+        self.apply_flags_scope(scope, seen, flagged, cx);
+    }
+    fn apply_flags_scope(
+        &mut self,
+        scope: ActionScope,
+        seen: Option<bool>,
+        flagged: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        let locations = self.scope_locations(scope);
+        self.apply_flags_locations(
+            locations,
+            seen,
+            flagged,
+            scope == ActionScope::Checked,
+            cx,
+        );
+    }
+    fn apply_flags_locations(
+        &mut self,
+        locations: Vec<mail_core::MailUid>,
+        seen: Option<bool>,
+        flagged: Option<bool>,
+        clear_checked: bool,
+        cx: &mut Context<Self>,
+    ) {
         if seen.is_some() {
             self.read_marks.manual_revision += 1;
         }
         if self.unified {
-            self.unified_action(Some((seen, flagged)), false, cx);
+            self.unified_action_locations(
+                locations,
+                Some((seen, flagged)),
+                false,
+                clear_checked,
+                cx,
+            );
             return;
         }
         if self.busy {
             return;
         }
-        let targets = self.targets();
+        let targets: Vec<u32> = locations.iter().map(|location| location.uid).collect();
         if targets.is_empty() {
             self.status = "请先选择邮件".into();
             cx.notify();
@@ -2270,23 +2451,7 @@ impl Mailbox {
         let Some(epoch) = self.cache.as_ref().map(|cache| cache.folder.uidvalidity) else {
             return;
         };
-        // 撤销只在目标邮件标记一致时提供，避免把混合状态压成一个值。
-        let values = self
-            .messages()
-            .iter()
-            .filter(|message| targets.contains(&message.location.uid))
-            .map(|message| (message.seen, message.flagged))
-            .collect::<Vec<_>>();
-        let previous = (values.len() == targets.len()
-            && values.windows(2).all(|pair| pair[0] == pair[1]))
-        .then(|| values[0]);
-        let undo = previous.map(|(previous_seen, previous_flagged)| {
-            (
-                targets.clone(),
-                seen.is_some().then_some(previous_seen),
-                flagged.is_some().then_some(previous_flagged),
-            )
-        });
+        self.apply_optimistic_flags(&locations, seen, flagged);
         self.busy = true;
         self.status = "正在保存标记操作…".into();
         let store = self.store.clone();
@@ -2339,14 +2504,17 @@ impl Mailbox {
                 match result {
                     Ok(count) => {
                         this.status = format!("已保存 {count} 封标记操作 · 待同步");
-                        this.checked.clear();
-                        this.undo_flags = undo;
+                        if clear_checked {
+                            this.checked.clear();
+                        }
                         this.quiet_reload = true;
                         this.load_cache(cx);
                     }
                     Err(error) => {
                         this.status =
                             format!("标记操作保存未确认，请查看右下角同步状态后再尝试：{error}");
+                        this.quiet_reload = true;
+                        this.load_cache(cx);
                     }
                 }
                 cx.notify();
@@ -2355,27 +2523,17 @@ impl Mailbox {
         .detach();
         cx.notify();
     }
-    fn undo_flags(&mut self, cx: &mut Context<Self>) {
-        let Some((uids, seen, flagged)) = self.undo_flags.take() else {
-            return;
-        };
-        self.checked = self
-            .messages()
-            .iter()
-            .filter(|m| uids.contains(&m.location.uid))
-            .map(|m| m.location.clone())
-            .collect();
-        self.apply_flags(seen, flagged, cx);
-    }
-    fn move_selected(&mut self, trash: bool, cx: &mut Context<Self>) {
+    fn move_scope(&mut self, scope: ActionScope, trash: bool, cx: &mut Context<Self>) {
+        let locations = self.scope_locations(scope);
+        let clear_checked = scope == ActionScope::Checked;
         if self.unified {
-            self.unified_action(None, trash, cx);
+            self.unified_action_locations(locations, None, trash, clear_checked, cx);
             return;
         }
         if self.busy {
             return;
         }
-        let targets = self.targets();
+        let targets: Vec<u32> = locations.iter().map(|location| location.uid).collect();
         if targets.is_empty() {
             self.status = "请先选择邮件".into();
             cx.notify();
@@ -2411,7 +2569,7 @@ impl Mailbox {
         }
         let permanent = trash && destination == name;
         self.busy = true;
-        self.confirm_delete = false;
+        self.confirm_delete = None;
         self.status = if destination == name {
             "正在保存服务器永久删除操作…".into()
         } else {
@@ -2419,6 +2577,7 @@ impl Mailbox {
         };
         let store = self.store.clone();
         let uids = targets.clone();
+        let moved_locations = locations;
         let task = cx.background_executor().spawn(async move {
             if store.ipc_client().is_some() {
                 return match enqueue_action(
@@ -2468,13 +2627,20 @@ impl Mailbox {
             let result = task.await;
             let _ = entity.update(cx, |this, cx| {
                 this.busy = false;
-                this.undo_flags = None;
                 match result {
                     Ok((actions::MoveOutcome::Moved, count, destination)) => {
                         this.status = if permanent {
                             format!("已保存 {count} 封永久删除操作 · 待同步")
-                        } else { format!("已保存 {count} 封移至 {destination} 的操作 · 待同步") };
-                        this.checked.clear();
+                        } else {
+                            format!("已保存 {count} 封移至 {destination} 的操作 · 待同步")
+                        };
+                        if clear_checked {
+                            this.checked.clear();
+                        } else {
+                            for location in &moved_locations {
+                                this.checked.remove(location);
+                            }
+                        }
                         this.quiet_reload = true;
                         this.load_cache(cx);
                     }
@@ -2482,11 +2648,20 @@ impl Mailbox {
                         this.status = format!(
                             "已复制 {count} 封到 {destination} 并标记删除；服务器未确认彻底移除，请稍后同步核对"
                         );
-                        this.checked.clear();
+                        if clear_checked {
+                            this.checked.clear();
+                        } else {
+                            for location in &moved_locations {
+                                this.checked.remove(location);
+                            }
+                        }
                         this.quiet_reload = true;
                         this.load_cache(cx);
                     }
-                    Err(error) => this.status = format!("移动操作保存未确认，请查看右下角同步状态后再尝试：{error}"),
+                    Err(error) => {
+                        this.status =
+                            format!("移动操作保存未确认，请查看右下角同步状态后再尝试：{error}")
+                    }
                 }
                 cx.notify();
             });

@@ -1,6 +1,9 @@
 //! 三栏邮箱：侧栏保持直角，列表和正文各有固定工具栏；业务操作复用 Mailbox。
 use super::*;
-use crate::ui::{folder_label, icon, motion, quiet, tool};
+use crate::ui::{
+    compact_list_time, filled_icon, folder_label, icon, motion, quiet, sender_name, single_initial,
+    tipped, tool,
+};
 use gpui_kit::{
     ClickEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Render, div, uniform_list,
 };
@@ -273,13 +276,52 @@ impl Mailbox {
             .min_h_0()
             .overflow_y_scroll();
         if self.accounts.len() > 1 {
-            folders = folders.child(
-                quiet("unified-inbox", "统一收件箱")
-                    .icon(icon("all_inbox"))
-                    .w_full()
-                    .rounded_none()
-                    .on_click(cx.listener(|this, _, _, cx| this.select_unified(cx))),
+            let unified_bg = motion::color(
+                "unified-inbox-selection",
+                if self.unified {
+                    ColorRole::SECONDARY_CONTAINER
+                } else {
+                    ColorRole::SURFACE_CONTAINER
+                },
+                window,
+                cx,
             );
+            folders = folders
+                .child(
+                    div().px_3().py(px(2.)).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .h(px(40.))
+                            .w_full()
+                            .pl_1()
+                            .pr_1()
+                            .rounded_full()
+                            .bg(unified_bg)
+                            .child(
+                                MaterialButton::new("unified-inbox")
+                                    .variant(ButtonVariant::Text)
+                                    .tone(if self.unified {
+                                        ButtonTone::Accent
+                                    } else {
+                                        ButtonTone::Neutral
+                                    })
+                                    .shape(ButtonShape::Round)
+                                    .rounded_full()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h(px(40.))
+                                    .icon(icon("all_inbox"))
+                                    .child(div().flex_1().truncate().child("统一收件箱"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.select_unified(cx))),
+                            ),
+                    ),
+                )
+                .child(
+                    MaterialDivider::new("sidebar-unified-divider")
+                        .inset_start(px(16.))
+                        .inset_end(px(16.)),
+                );
         }
         for (account_index, (account_id, settings)) in self.accounts.iter().enumerate() {
             let expanded = !self.closed_accounts.contains(&account_id.0);
@@ -300,48 +342,69 @@ impl Mailbox {
                 window,
                 cx,
             );
+            let account_active = !self.unified
+                && self.account.as_ref().map(|(id, _)| id) == Some(account_id);
             folders = folders.child(
-                MaterialButton::new(("account-tree-root", account_index))
-                    .variant(ButtonVariant::Text)
-                    .tone(ButtonTone::Neutral)
-                    .shape(ButtonShape::Square)
-                    .rounded_none()
-                    .w_full()
-                    .h(px(90.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .items_start()
-                            .child(
-                                div()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(settings.display_name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
-                                    .truncate()
-                                    .child(settings.address.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.))
-                                    .truncate()
-                                    .child(crate::lifecycle::account_sync_status(account_id, cx)),
-                            ),
-                    )
-                    .child(icon("chevron_right").rotate(angle))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.closed_accounts.remove(&account_key) {
-                            this.closed_accounts.insert(account_key.clone());
-                        }
-                        cx.notify();
-                    })),
+                div().px_2().pt_2().child(
+                    MaterialButton::new(("account-tree-root", account_index))
+                        .variant(ButtonVariant::Text)
+                        .tone(if account_active {
+                            ButtonTone::Accent
+                        } else {
+                            ButtonTone::Neutral
+                        })
+                        .shape(ButtonShape::Square)
+                        .rounded(px(12.))
+                        .w_full()
+                        .h(px(56.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    Avatar::new(
+                                        ("sidebar-account-avatar", account_index),
+                                        settings.display_name.clone(),
+                                    )
+                                    .monogram(single_initial(&settings.display_name))
+                                    .size(28.),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .items_start()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                                .truncate()
+                                                .child(settings.display_name.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.))
+                                                .text_color(theme::color(
+                                                    ColorRole::ON_SURFACE_VARIANT,
+                                                ))
+                                                .truncate()
+                                                .child(settings.address.clone()),
+                                        ),
+                                ),
+                        )
+                        .child(icon("chevron_right").rotate(angle))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.closed_accounts.remove(&account_key) {
+                                this.closed_accounts.insert(account_key.clone());
+                            }
+                            cx.notify();
+                        })),
+                ),
             );
             {
                 let prefix = format!("{}:", account_id.0);
@@ -351,116 +414,110 @@ impl Mailbox {
                     .filter_map(|key| key.strip_prefix(&prefix).map(str::to_owned))
                     .collect();
                 let visible_rows = tree_rows(account_folders, &collapsed);
-                let visible: BTreeSet<_> =
-                    visible_rows.iter().map(|row| row.name.clone()).collect();
-                let all_rows = tree_rows(account_folders, &BTreeSet::new());
-                // Bound disclosure channels for unusually large server catalogs.
-                // Keep ordinary trees mounted through their closing animation.
-                let rows = if all_rows.len() <= 128 {
-                    all_rows
-                } else if expanded {
-                    visible_rows
-                } else {
-                    Vec::new()
-                };
-                for row in rows {
-                    let shown = expanded && visible.contains(&row.name);
-                    let key = format!("folder-{:?}-{:?}", account_id, row.name);
-                    let height = motion::value(
-                        format!("{key}-height"),
-                        if shown { 44. } else { 0. },
-                        MotionToken::DefaultSpatial,
-                        window,
-                        cx,
-                    )
-                    .clamp(0., 44.);
-                    if height < 0.1 {
-                        continue;
-                    }
-                    let angle = motion::value(
-                        format!("{key}-chevron"),
-                        if !collapsed.contains(&row.name) {
-                            std::f32::consts::FRAC_PI_2
+                let total_height = visible_rows.len() as f32 * 36.;
+                let group_height = motion::value(
+                    format!("account-tree-{:?}-height", account_id),
+                    if expanded { total_height } else { 0. },
+                    MotionToken::DefaultSpatial,
+                    window,
+                    cx,
+                )
+                .max(0.);
+                let group_opacity = motion::value(
+                    format!("account-tree-{:?}-opacity", account_id),
+                    if expanded { 1. } else { 0. },
+                    MotionToken::FastEffects,
+                    window,
+                    cx,
+                )
+                .clamp(0., 1.);
+                if group_height >= 0.5 || expanded {
+                    let mut group = div()
+                        .h(px(group_height))
+                        .opacity(group_opacity)
+                        .flex_none()
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col();
+                    for row in visible_rows {
+                        let key = format!("folder-{:?}-{:?}", account_id, row.name);
+                        let angle = motion::value(
+                            format!("{key}-chevron"),
+                            if !collapsed.contains(&row.name) {
+                                std::f32::consts::FRAC_PI_2
+                            } else {
+                                0.
+                            },
+                            MotionToken::FastSpatial,
+                            window,
+                            cx,
+                        );
+                        let target_account = account_id.clone();
+                        let target = row.name.clone();
+                        let toggle = format!("{}:{}", account_id.0, row.name);
+                        let branch_key = toggle.clone();
+                        let children = row.children;
+                        let selectable = row.selectable;
+                        let selected = !self.unified
+                            && self.account.as_ref().map(|(id, _)| id) == Some(account_id)
+                            && self.selected_folder.as_ref() == Some(&row.name);
+                        let symbol = match row.name.to_ascii_lowercase().as_str() {
+                            "inbox" => "inbox",
+                            "drafts" | "draft" => "draft",
+                            "sent" | "sent items" | "sent messages" | "sent mail" => "send",
+                            "archive" | "archives" => "archive",
+                            "trash" | "deleted" | "deleted items" => "delete",
+                            "junk" | "junk e-mail" | "junk email" | "spam" | "virus items" => {
+                                "report"
+                            }
+                            _ => "folder",
+                        };
+                        let background = motion::color(
+                            format!("{key}-selection"),
+                            if selected {
+                                ColorRole::SECONDARY_CONTAINER
+                            } else {
+                                ColorRole::SURFACE_CONTAINER
+                            },
+                            window,
+                            cx,
+                        );
+                        let ink = theme::color(if selected {
+                            ColorRole::ON_SECONDARY_CONTAINER
                         } else {
-                            0.
-                        },
-                        MotionToken::FastSpatial,
-                        window,
-                        cx,
-                    );
-                    let target_account = account_id.clone();
-                    let target = row.name.clone();
-                    let toggle = format!("{}:{}", account_id.0, row.name);
-                    let branch_key = toggle.clone();
-                    let children = row.children;
-                    let selectable = row.selectable;
-                    let selected = !self.unified
-                        && self.account.as_ref().map(|(id, _)| id) == Some(account_id)
-                        && self.selected_folder.as_ref() == Some(&row.name);
-                    let symbol = match row.name.to_ascii_lowercase().as_str() {
-                        "inbox" => "inbox",
-                        "drafts" | "draft" => "draft",
-                        "sent" => "send",
-                        "archive" | "archives" => "archive",
-                        "trash" | "deleted" => "delete",
-                        _ => "folder",
-                    };
-                    let background = motion::color(
-                        format!("{key}-selection"),
-                        if selected {
-                            ColorRole::SECONDARY_CONTAINER
-                        } else {
-                            ColorRole::SURFACE_CONTAINER
-                        },
-                        window,
-                        cx,
-                    );
-                    folders = folders.child(
-                        div().h(px(height)).flex_none().overflow_hidden().child(
+                            ColorRole::ON_SURFACE_VARIANT
+                        });
+                        group = group.child(
                             div()
-                                .flex()
-                                .items_center()
-                                .h(px(44.))
-                                .w_full()
-                                .pl(px(8. + row.depth as f32 * 14.))
-                                .bg(background)
-                                .child(div().w(px(28.)).flex_none().when(children, |slot| {
-                                    slot.child(
-                                        IconButton::new(
-                                            format!("{key}-branch"),
-                                            icon("chevron_right").rotate(angle),
-                                            "展开或折叠文件夹",
-                                        )
-                                        .variant(IconButtonVariant::Standard)
-                                        .button_size(ButtonSize::ExtraSmall)
-                                        .disabled(!shown || !children)
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                if !this.collapsed.remove(&toggle) {
-                                                    this.collapsed.insert(toggle.clone());
-                                                }
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                }))
+                                .h(px(36.))
+                                .flex_none()
+                                .px_2()
+                                .py(px(1.))
                                 .child(
-                                    MaterialButton::new(format!("{key}-button"))
-                                        .variant(ButtonVariant::Text)
-                                        .tone(if selected {
-                                            ButtonTone::Accent
-                                        } else {
-                                            ButtonTone::Neutral
+                                    div()
+                                        .id(format!("{key}-button"))
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .h(px(34.))
+                                        .w_full()
+                                        .pl(px(6. + row.depth as f32 * 10.))
+                                        .pr_3()
+                                        .rounded_full()
+                                        .cursor_pointer()
+                                        .bg(background)
+                                        .hover(|s| {
+                                            s.bg(theme::color(if selected {
+                                                ColorRole::SECONDARY_CONTAINER
+                                            } else {
+                                                ColorRole::SURFACE_CONTAINER_HIGH
+                                            }))
                                         })
-                                        .shape(ButtonShape::Square)
-                                        .rounded_none()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h(px(44.))
-                                        .icon(icon(symbol))
-                                        .child(div().flex_1().truncate().child(row.label))
-                                        .disabled(!shown || (!selectable && !children))
+                                        .text_color(ink)
                                         .on_click(cx.listener(move |this, _, _, cx| {
+                                            if !expanded {
+                                                return;
+                                            }
                                             if selectable {
                                                 this.switch_account(
                                                     target_account.clone(),
@@ -471,10 +528,60 @@ impl Mailbox {
                                                 this.collapsed.insert(branch_key.clone());
                                             }
                                             cx.notify();
-                                        })),
+                                        }))
+                                        .child(if children {
+                                            div()
+                                                .id(format!("{key}-branch"))
+                                                .w(px(18.))
+                                                .h(px(18.))
+                                                .flex_none()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded_full()
+                                                .hover(|s| {
+                                                    s.bg(theme::color(
+                                                        ColorRole::SURFACE_CONTAINER_HIGHEST,
+                                                    ))
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    if !this.collapsed.remove(&toggle) {
+                                                        this.collapsed.insert(toggle.clone());
+                                                    }
+                                                    cx.notify();
+                                                }))
+                                                .child(
+                                                    icon("chevron_right")
+                                                        .size(px(15.))
+                                                        .rotate(angle),
+                                                )
+                                                .into_any_element()
+                                        } else {
+                                            div()
+                                                .w(px(18.))
+                                                .h(px(18.))
+                                                .flex_none()
+                                                .into_any_element()
+                                        })
+                                        .child(icon(symbol).size(px(17.)).color(ink))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_size(px(13.))
+                                                .font_weight(if selected {
+                                                    gpui_kit::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui_kit::FontWeight::NORMAL
+                                                })
+                                                .truncate()
+                                                .child(row.label),
+                                        ),
                                 ),
-                        ),
-                    );
+                        );
+                    }
+                    folders = folders.child(group);
                 }
             }
         }
@@ -482,14 +589,12 @@ impl Mailbox {
             folders = folders.child(div().p_4().text_sm().child("添加邮箱，开始收发邮件"));
         }
         div()
-            .w(px(216.))
+            .w(px(224.))
             .h_full()
             .flex_none()
             .flex()
             .flex_col()
             .bg(theme::color(ColorRole::SURFACE_CONTAINER))
-            .border_r_1()
-            .border_color(theme::color(ColorRole::OUTLINE_VARIANT))
             .child(
                 div()
                     .h(px(72.))
@@ -510,15 +615,10 @@ impl Mailbox {
                     ),
             )
             .child(
-                div().px_5().pb_4().child(
-                    MaterialButton::new("mailbox-compose")
-                        .variant(ButtonVariant::Filled)
-                        .shape(ButtonShape::Round)
-                        .rounded(px(16.))
-                        .w_full()
-                        .h(px(42.))
-                        .icon(icon("edit"))
-                        .child("写邮件")
+                div().px_4().pb_4().flex().items_center().child(
+                    ExtendedFab::new("mailbox-compose", icon("edit"), "写邮件")
+                        .color(FabColor::PrimaryContainer)
+                        .lowered(true)
                         .disabled(self.account.is_none())
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some((account, settings)) = this.compose_account() {
@@ -572,12 +672,30 @@ impl Mailbox {
             .take(6)
         {
             let summary = match &operation.operation {
-                mail_protocol::MailOperation::Flags { seen, flagged } => {
-                    format!("标记：已读 {seen:?} · 星标 {flagged:?}")
-                }
-                mail_protocol::MailOperation::Move { .. } => "移动或删除邮件".into(),
-                mail_protocol::MailOperation::Trash { .. } => "移到服务器垃圾箱".into(),
-                mail_protocol::MailOperation::Delete => "永久删除服务器邮件".into(),
+                mail_protocol::MailOperation::Flags { seen, flagged } => match (seen, flagged) {
+                    (Some(true), None) => "标为已读",
+                    (Some(false), None) => "标为未读",
+                    (None, Some(true)) => "添加星标",
+                    (None, Some(false)) => "取消星标",
+                    _ => "更新邮件标记",
+                },
+                mail_protocol::MailOperation::Move { .. } => "移动邮件",
+                mail_protocol::MailOperation::Trash { .. } => "移至垃圾箱",
+                mail_protocol::MailOperation::Delete => "永久删除邮件",
+            };
+            let account_name = self
+                .accounts
+                .iter()
+                .find(|(id, _)| *id == operation.location.account)
+                .map(|(_, s)| s.display_name.as_str())
+                .unwrap_or("未知账号");
+            let account_status =
+                crate::lifecycle::account_sync_status(&operation.location.account, cx);
+            let account_paused = account_status.contains("暂停");
+            let supporting = match operation.detail.as_ref() {
+                Some(e) if !e.message.is_empty() => format!("{account_name} · {}", e.message),
+                _ if account_paused => format!("{account_name} · 账号已暂停同步，恢复后自动上传"),
+                _ => account_name.to_owned(),
             };
             items.push(
                 MaterialMenuItem::new(format!(
@@ -586,13 +704,7 @@ impl Mailbox {
                     summary,
                     operation.location.uid
                 ))
-                .supporting_text(
-                    operation
-                        .detail
-                        .as_ref()
-                        .map(|e| e.message.clone())
-                        .unwrap_or_default(),
-                ),
+                .supporting_text(supporting),
             );
             if operation.state == State::Failed {
                 let id = operation.id.clone();
@@ -739,34 +851,66 @@ impl Mailbox {
                 )),
             );
         }
+        if items.is_empty() {
+            items.push(MaterialMenuItem::new("所有本地变更已同步").disabled(true));
+        }
+        items.push(
+            MaterialMenuItem::new("立即同步当前文件夹")
+                .disabled(self.busy || (!self.unified && self.selected_folder.is_none()))
+                .on_click(move |_, _, cx| {
+                    entity.update(cx, |this, cx| this.sync_folder(false, cx))
+                }),
+        );
         MaterialMenu::new("sync-status-items")
             .density(MenuDensity::Dense)
-            .width(240.)
+            .width(320.)
             .max_height(360.)
             .items(items)
     }
     fn sync_status_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (icon_name, label) = self.sync_state.indicator();
-        MenuPopup::new(
-            "sync-status-popup",
-            tool("sync-status-trigger", icon_name, &label).on_click(cx.listener(
-                |this, event: &ClickEvent, _, cx| {
+        let pending = self.sync_state.summary().pending();
+        let trigger = if pending > 0 {
+            MaterialButton::new("sync-status-trigger")
+                .variant(ButtonVariant::Text)
+                .tone(if self.sync_state.summary().issues > 0 {
+                    ButtonTone::Accent
+                } else {
+                    ButtonTone::Neutral
+                })
+                .button_size(ButtonSize::ExtraSmall)
+                .h(px(24.))
+                .icon(icon(icon_name).size(px(15.)))
+                .child(format!("待同步 {pending}"))
+                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                     if matches!(event, ClickEvent::Keyboard(_)) {
                         this.open_sync_status(cx);
                     }
-                },
-            )),
-            self.sync_menu(cx),
-        )
-        .open(self.sync_open)
-        .anchor(gpui_kit::Anchor::BottomRight)
-        .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-            this.sync_open = *open;
-            if *open {
-                this.refresh_sync_status(cx);
-            }
-            cx.notify();
-        }))
+                }))
+                .into_any_element()
+        } else {
+            IconButton::new("sync-status-trigger", icon(icon_name).size(px(16.)), label)
+                .variant(IconButtonVariant::Standard)
+                .button_size(ButtonSize::ExtraSmall)
+                .h(px(24.))
+                .w(px(24.))
+                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                    if matches!(event, ClickEvent::Keyboard(_)) {
+                        this.open_sync_status(cx);
+                    }
+                }))
+                .into_any_element()
+        };
+        MenuPopup::new("sync-status-popup", trigger, self.sync_menu(cx))
+            .open(self.sync_open)
+            .anchor(gpui_kit::Anchor::BottomRight)
+            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                this.sync_open = *open;
+                if *open {
+                    this.refresh_sync_status(cx);
+                }
+                cx.notify();
+            }))
     }
     fn resend_confirmation(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let Some((account, id)) = self.confirm_resend.clone() else {
@@ -812,46 +956,50 @@ impl Mailbox {
         div()
             .flex()
             .gap_2()
-            .child(
+            .child(tipped(
+                "tip-mailbox-accounts",
+                "邮箱账号",
                 tool("mailbox-accounts", "manage_accounts", "邮箱账号")
                     .selected(self.page == Page::Accounts)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.show_page(Page::Accounts, window, cx)
                     })),
-            )
-            .child(
+            ))
+            .child(tipped(
+                "tip-mailbox-settings",
+                "设置",
                 tool("mailbox-settings", "settings", "设置")
                     .selected(self.page == Page::Settings)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.show_page(Page::Settings, window, cx)
                     })),
-            )
+            ))
     }
     fn page_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .h(px(72.))
+            .h(px(64.))
             .flex_none()
-            .px_5()
+            .px_4()
             .flex()
             .items_center()
             .gap_3()
-            .bg(theme::color(ColorRole::SURFACE_CONTAINER_LOW))
+            .bg(theme::color(ColorRole::SURFACE_CONTAINER))
             .child(tool("page-back", "arrow_back", "返回邮件").on_click(
                 cx.listener(|this, _, window, cx| this.show_page(Page::Mail, window, cx)),
             ))
-            .child(match self.page {
-                Page::Accounts => "邮箱账号",
-                Page::Settings => "设置",
-                Page::Drafts => "草稿",
-                Page::Mail => "邮件",
-            })
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(match self.page {
+                        Page::Accounts => "邮箱账号",
+                        Page::Settings => "设置",
+                        Page::Drafts => "草稿",
+                        Page::Mail => "邮件",
+                    }),
+            )
             .child(div().flex_1())
             .child(self.page_tools(cx))
-            .child(
-                tool("page-sync", "sync", "同步邮件")
-                    .disabled(self.busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.sync_folder(false, cx))),
-            )
             .child(MenuPopup::new(
                 "page-menu",
                 tool("page-more", "more_vert", "更多选项"),
@@ -863,7 +1011,7 @@ impl Mailbox {
                 ]),
             ))
     }
-    fn topbar(&self, title: &str, wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn topbar(&self, _title: &str, _wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity();
         let draft_search = self
             .composer
@@ -902,75 +1050,94 @@ impl Mailbox {
                 }),
         ]);
         div()
-            .h(px(72.))
+            .h(px(68.))
             .flex_none()
-            .px_5()
+            .pr_4()
+            .pl_2()
             .flex()
             .items_center()
             .gap_3()
-            .bg(theme::color(ColorRole::SURFACE_CONTAINER_LOW))
-            .when(wide, |row| {
-                row.child(
-                    div()
-                        .min_w_0()
-                        .w(px(200.))
-                        .text_size(px(13.))
-                        .truncate()
-                        .child(format!(
-                            "{} / {title}",
-                            if self.unified {
-                                "全部账号"
-                            } else {
-                                self.account
-                                    .as_ref()
-                                    .map(|(_, s)| s.display_name.as_str())
-                                    .unwrap_or("邮箱")
-                            }
-                        )),
-                )
-            })
+            .bg(theme::color(ColorRole::SURFACE_CONTAINER))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .max_w(px(560.))
+                    .max_w(px(580.))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                         if event.keystroke.key == "enter" && this.page != Page::Drafts {
+                            this.filters_open = false;
                             this.run_search(cx);
                         }
                     }))
-                    .child(
-                        TextField::new(
-                            "mail-search-text",
+                    .child({
+                        let has_filter = self.search_attachments
+                            || !self.search_sender.read(cx).value().trim().is_empty();
+                        let has_query = !self.search_text.read(cx).value().trim().is_empty()
+                            || self.search_results.is_some();
+                        let mut bar = SearchField::new(
                             draft_search.as_ref().unwrap_or(&self.search_text),
                         )
-                        .outlined()
-                        .density(TextFieldDensity::Compact)
-                        .placeholder(if self.page == Page::Drafts {
-                            "搜索草稿"
-                        } else {
-                            "搜索本地邮件"
-                        })
-                        .leading_icon(icon("search"))
-                        .w_full(),
-                    ),
-            )
-            .child(
-                tool("run-search", "search", "搜索本地邮件")
-                    .disabled(self.busy || self.page == Page::Drafts)
-                    .on_click(cx.listener(|this, _, _, cx| this.run_search(cx))),
-            )
-            .child(
-                tool("search-filters", "filter_list", "搜索筛选")
-                    .disabled(self.page == Page::Drafts)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.filters_open = !this.filters_open;
-                        cx.notify();
-                    })),
+                        .id("mail-search-text")
+                        .leading(icon("search"));
+                        if has_query && self.page != Page::Drafts {
+                            bar = bar.trailing(tipped(
+                                "tip-clear-search-input",
+                                "清除搜索",
+                                tool("clear-search-input", "close", "清除搜索")
+                                    .button_size(ButtonSize::ExtraSmall)
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.search_text.update(cx, |input, cx| {
+                                            input.set_value("", window, cx);
+                                        });
+                                        if this.search_results.is_some() {
+                                            this.clear_search(cx);
+                                        } else {
+                                            cx.notify();
+                                        }
+                                    })),
+                            ));
+                        }
+                        bar.trailing(
+                            div()
+                                .relative()
+                                .child(tipped(
+                                    "tip-search-filters",
+                                    "搜索筛选",
+                                    tool("search-filters", "filter_list", "搜索筛选")
+                                        .toggle(true)
+                                        .selected(self.filters_open)
+                                        .disabled(self.page == Page::Drafts)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.filters_open = !this.filters_open;
+                                            cx.notify();
+                                        })),
+                                ))
+                                .when(has_filter && self.page != Page::Drafts, |slot| {
+                                    slot.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(5.))
+                                            .right(px(5.))
+                                            .w(px(7.))
+                                            .h(px(7.))
+                                            .rounded_full()
+                                            .bg(theme::color(ColorRole::PRIMARY)),
+                                    )
+                                }),
+                        )
+                        .w_full()
+                    }),
             )
             .child(div().flex_1())
             .child(self.page_tools(cx))
-            .child(
+            .child(tipped(
+                "tip-sync-folder",
+                if self.unified {
+                    "同步所有账号"
+                } else {
+                    "同步当前文件夹"
+                },
                 tool(
                     "sync-folder",
                     "sync",
@@ -982,7 +1149,7 @@ impl Mailbox {
                 )
                 .disabled(self.busy || (!self.unified && self.selected_folder.is_none()))
                 .on_click(cx.listener(|this, _, _, cx| this.sync_folder(false, cx))),
-            )
+            ))
             .child(
                 MenuPopup::new(
                     "mailbox-popup",
@@ -1004,142 +1171,367 @@ impl Mailbox {
                 })),
             )
     }
-    fn search_filters(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_5()
-            .py_2()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .items_center()
-            .bg(theme::color(ColorRole::SURFACE_CONTAINER_LOW))
-            .child(
-                TextField::new("mail-search-sender", &self.search_sender)
-                    .outlined()
-                    .density(TextFieldDensity::Compact)
-                    .placeholder("发件人"),
-            )
-            .child(
-                quiet(
-                    "search-scope",
-                    &match self.search_scope {
-                        0 => "范围：当前文件夹".to_string(),
-                        1 => format!(
-                            "范围：账号 {}",
-                            self.account
-                                .as_ref()
-                                .map(|(_, s)| s.address.as_str())
-                                .unwrap_or("未选择")
-                        ),
-                        _ => "范围：全部本地缓存".to_string(),
-                    },
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.search_scope = (this.search_scope + 1) % 3;
-                    cx.notify();
-                })),
-            )
-            .child(
-                quiet(
-                    "search-attachments",
-                    if self.search_attachments {
-                        "✓ 有附件"
-                    } else {
-                        "有附件"
-                    },
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.search_attachments = !this.search_attachments;
-                    cx.notify();
-                })),
-            )
-            .child(
-                quiet("clear-search", "清除搜索")
-                    .disabled(self.busy || self.search_results.is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx))),
-            )
-    }
-    fn message_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let entity = cx.entity();
-        let disabled = self.busy || self.search_results.is_some() || self.targets().is_empty();
-        let mut items = vec![];
-        for (label, seen, flagged) in [
-            ("标为已读", Some(true), None),
-            ("标为未读", Some(false), None),
-            ("添加星标", None, Some(true)),
-            ("取消星标", None, Some(false)),
-        ] {
-            let entity = entity.clone();
-            items.push(MaterialMenuItem::new(label).disabled(disabled).on_click(
-                move |_, _, cx| entity.update(cx, |this, cx| this.apply_flags(seen, flagged, cx)),
-            ));
-        }
-        items.push(
-            MaterialMenuItem::new("全选本页")
-                .disabled(self.busy || self.search_results.is_some())
-                .on_click({
-                    let entity = entity.clone();
-                    move |_, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.checked =
-                                this.messages().iter().map(|m| m.location.clone()).collect();
-                            this.confirm_delete = false;
-                            cx.notify();
-                        })
-                    }
-                }),
-        );
-        items.push(MaterialMenuItem::new("清除选择").on_click({
-            let entity = entity.clone();
-            move |_, _, cx| {
-                entity.update(cx, |this, cx| {
-                    this.checked.clear();
-                    this.confirm_delete = false;
-                    cx.notify();
-                })
-            }
-        }));
-        items.push(
-            MaterialMenuItem::new("在独立窗口阅读")
-                .disabled(self.inline.is_none())
-                .on_click(move |_, _, cx| {
-                    entity.update(cx, |this, cx| {
-                        if let Some(inline) = &this.inline {
-                            let content = inline.content.clone();
-                            let account = this
-                                .accounts
-                                .iter()
-                                .find(|(id, _)| {
-                                    inline
-                                        .location
-                                        .as_ref()
-                                        .is_some_and(|loc| *id == loc.account)
-                                })
-                                .map(|(id, s)| (id.clone(), s.address.clone()))
-                                .or_else(|| inline.account.clone());
-                            cx.defer(move |cx| crate::reader::open_content(content, account, cx));
-                        }
-                    })
-                }),
-        );
-        MenuPopup::new(
-            "message-popup",
-            tool("message-more", "more_vert", "更多邮件操作").on_click(cx.listener(
-                |this, event: &ClickEvent, _, cx| {
-                    if matches!(event, ClickEvent::Keyboard(_)) {
-                        this.message_more = !this.message_more;
-                        cx.notify();
-                    }
-                },
-            )),
-            MaterialMenu::new("message-menu").items(items),
+    fn search_filters_popover(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let open = self.filters_open && self.page != Page::Drafts;
+        let opacity = motion::value(
+            "search-filters-popover-opacity",
+            if open { 1. } else { 0. },
+            MotionToken::FastEffects,
+            window,
+            cx,
         )
-        .open(self.message_more)
-        .close_on_activate(true)
-        .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-            this.message_more = *open;
-            cx.notify();
-        }))
+        .clamp(0., 1.);
+        let top = motion::value(
+            "search-filters-popover-top",
+            if open { 64. } else { 52. },
+            MotionToken::FastSpatial,
+            window,
+            cx,
+        );
+        if opacity < 0.02 && !open {
+            return div().into_any_element();
+        }
+        let has_filter =
+            self.search_attachments || !self.search_sender.read(cx).value().trim().is_empty();
+        div()
+            .id("search-filters-overlay")
+            .occlude()
+            .absolute()
+            .top(px(top))
+            .left(px(8.))
+            .w(px(580.))
+            .opacity(opacity)
+            .child(
+                div()
+                    .w_full()
+                    .px_4()
+                    .py_3()
+                    .rounded(px(16.))
+                    .bg(theme::color(ColorRole::SURFACE_CONTAINER_HIGH))
+                    .border_1()
+                    .border_color(theme::color(ColorRole::OUTLINE_VARIANT))
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key == "escape" {
+                            this.filters_open = false;
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                                if event.keystroke.key == "enter" && this.page != Page::Drafts {
+                                    this.filters_open = false;
+                                    this.run_search(cx);
+                                }
+                            }))
+                            .child(
+                                div()
+                                    .w(px(48.))
+                                    .flex_none()
+                                    .text_xs()
+                                    .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
+                                    .child("发件人"),
+                            )
+                            .child(
+                                TextField::new("mail-search-sender", &self.search_sender)
+                                    .outlined()
+                                    .density(TextFieldDensity::Compact)
+                                    .placeholder("输入姓名或邮箱，回车即搜")
+                                    .flex_1()
+                                    .min_w_0(),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .w(px(48.))
+                                            .flex_none()
+                                            .text_xs()
+                                            .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
+                                            .child("条件"),
+                                    )
+                                    .child(
+                                        FilterChip::new("search-attachments", "有附件")
+                                            .selected(self.search_attachments)
+                                            .on_toggle(cx.listener(|this, on: &bool, _, cx| {
+                                                this.search_attachments = *on;
+                                                this.run_search(cx);
+                                            })),
+                                    ),
+                            )
+                            .when(has_filter, |row| {
+                                row.child(
+                                    quiet("reset-search-filters", "清空条件").on_click(
+                                        cx.listener(|this, _, window, cx| {
+                                            this.search_attachments = false;
+                                            this.search_sender.update(cx, |input, cx| {
+                                                input.set_value("", window, cx);
+                                            });
+                                            if this.search_results.is_some() {
+                                                this.clear_search(cx);
+                                            } else {
+                                                cx.notify();
+                                            }
+                                        }),
+                                    ),
+                                )
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+    fn delete_confirmation(
+        &self,
+        scope: ActionScope,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let count = self.scope_locations(scope).len();
+        let disabled = self.busy || self.search_results.is_some() || count == 0;
+        let permanent = !self.unified
+            && self.selected_folder.as_deref()
+                == mail_service::folders::trash(&self.folders, None).as_deref();
+        motion::enter(
+            if scope == ActionScope::Checked {
+                "mail-batch-delete-enter"
+            } else {
+                "mail-delete-enter"
+            },
+            div()
+                .px_4()
+                .py_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .bg(theme::color(ColorRole::ERROR_CONTAINER))
+                .text_color(theme::color(ColorRole::ON_ERROR_CONTAINER))
+                .child(div().flex_1().text_sm().child(if permanent {
+                    format!("从服务器永久删除 {count} 封邮件？此操作无法撤销。")
+                } else {
+                    format!("将 {count} 封邮件移到服务器垃圾箱？")
+                }))
+                .child(
+                    quiet("confirm-delete", "确认删除")
+                        .disabled(disabled)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.move_scope(scope, true, cx)
+                        })),
+                )
+                .child(quiet("cancel-delete", "取消").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.confirm_delete = None;
+                        cx.notify();
+                    },
+                ))),
+            cx,
+        )
+    }
+    fn list_header(&self, title: &str, count: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let searching = self.search_results.is_some();
+        let selecting = !searching && !self.checked.is_empty();
+        if selecting {
+            let checked = self.checked_messages();
+            let all_checked = self.all_messages_checked();
+            let any_unread = checked.iter().any(|message| !message.seen);
+            let any_unstarred = checked.iter().any(|message| !message.flagged);
+            let batch_disabled = self.busy || checked.is_empty();
+            return div()
+                .h(px(64.))
+                .flex_none()
+                .px_3()
+                .flex()
+                .items_center()
+                .gap_1()
+                .border_b_1()
+                .border_color(theme::color(ColorRole::OUTLINE_VARIANT))
+                .bg(theme::color(ColorRole::SECONDARY_CONTAINER))
+                .text_color(theme::color(ColorRole::ON_SECONDARY_CONTAINER))
+                .child(
+                    MaterialCheckbox::new(
+                        "toggle-select-all",
+                        if all_checked {
+                            "取消全选"
+                        } else {
+                            "全选本页"
+                        },
+                    )
+                    .show_label(false)
+                    .state(if all_checked {
+                        CheckboxState::Checked
+                    } else {
+                        CheckboxState::Indeterminate
+                    })
+                    .disabled(self.busy)
+                    .on_change(cx.listener(|this, _, _, cx| this.toggle_select_all(cx))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(14.))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(format!("已选 {}", self.checked.len())),
+                )
+                .child(tipped(
+                    "tip-batch-read",
+                    if any_unread {
+                        "标为已读"
+                    } else {
+                        "标为未读"
+                    },
+                    tool(
+                        "batch-toggle-read",
+                        if any_unread {
+                            "mark_email_read"
+                        } else {
+                            "mark_email_unread"
+                        },
+                        if any_unread {
+                            "标为已读"
+                        } else {
+                            "标为未读"
+                        },
+                    )
+                    .button_size(ButtonSize::ExtraSmall)
+                    .disabled(batch_disabled)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.apply_flags_scope(
+                            ActionScope::Checked,
+                            Some(any_unread),
+                            None,
+                            cx,
+                        );
+                    })),
+                ))
+                .child(tipped(
+                    "tip-batch-star",
+                    if any_unstarred {
+                        "添加星标"
+                    } else {
+                        "取消星标"
+                    },
+                    IconButton::new(
+                        "batch-toggle-star",
+                        if any_unstarred {
+                            filled_icon("star").size(px(18.))
+                        } else {
+                            icon("star").size(px(18.))
+                        },
+                        if any_unstarred {
+                            "添加星标"
+                        } else {
+                            "取消星标"
+                        },
+                    )
+                    .variant(IconButtonVariant::Standard)
+                    .button_size(ButtonSize::ExtraSmall)
+                    .disabled(batch_disabled)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.apply_flags_scope(
+                            ActionScope::Checked,
+                            None,
+                            Some(any_unstarred),
+                            cx,
+                        );
+                    })),
+                ))
+                .child(tipped(
+                    "tip-batch-archive",
+                    "归档",
+                    tool("batch-archive", "archive", "归档")
+                        .button_size(ButtonSize::ExtraSmall)
+                        .disabled(batch_disabled)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.move_scope(ActionScope::Checked, false, cx)
+                        })),
+                ))
+                .child(tipped(
+                    "tip-batch-delete",
+                    "删除所选邮件",
+                    tool("batch-delete", "delete", "删除所选邮件（同步服务器）")
+                        .button_size(ButtonSize::ExtraSmall)
+                        .disabled(batch_disabled)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm_delete =
+                                if this.confirm_delete == Some(ActionScope::Checked) {
+                                    None
+                                } else {
+                                    Some(ActionScope::Checked)
+                                };
+                            cx.notify();
+                        })),
+                ))
+                .child(tipped(
+                    "tip-clear-selection",
+                    "取消选择",
+                    tool("clear-selection", "close", "取消选择")
+                        .button_size(ButtonSize::ExtraSmall)
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_checked(cx))),
+                ));
+        }
+        div()
+            .h(px(64.))
+            .flex_none()
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .border_b_1()
+            .border_color(theme::color(ColorRole::OUTLINE_VARIANT))
+            .when(!searching && count > 0, |row| {
+                row.child(
+                    MaterialCheckbox::new("select-all", "全选本页")
+                        .show_label(false)
+                        .checked(false)
+                        .on_change(cx.listener(|this, _, _, cx| this.toggle_select_all(cx))),
+                )
+            })
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .truncate()
+                    .child(if searching {
+                        "搜索结果".to_owned()
+                    } else {
+                        title.to_owned()
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.))
+                    .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
+                    .child(format!("{count} 封")),
+            )
+            .when(searching, |row| {
+                row.child(
+                    tool("close-search", "close", "清除搜索")
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx))),
+                )
+            })
     }
     fn message_row(
         &self,
@@ -1154,21 +1546,14 @@ impl Mailbox {
         } else {
             self.selected == Some(index)
         };
+        let hovered = self.hovered_row == Some(index);
         let motion_id = format!("mail-row-{:?}", message.location);
         let background = motion::color(
             format!("{motion_id}-background"),
             if selected {
                 ColorRole::SECONDARY_CONTAINER
-            } else {
-                ColorRole::SURFACE
-            },
-            window,
-            cx,
-        );
-        let border = motion::color(
-            format!("{motion_id}-border"),
-            if selected {
-                ColorRole::PRIMARY
+            } else if hovered {
+                ColorRole::SURFACE_CONTAINER_HIGH
             } else {
                 ColorRole::SURFACE
             },
@@ -1183,58 +1568,62 @@ impl Mailbox {
             cx,
         )
         .clamp(0., 1.);
-        let star = motion::color(
-            format!("{motion_id}-star"),
-            if message.flagged {
-                ColorRole::PRIMARY
-            } else {
-                ColorRole::OUTLINE
-            },
-            window,
-            cx,
-        );
         let uid = message.location.clone();
+        let star_uid = message.location.clone();
+        let flagged = message.flagged;
         let checked = self.checked.contains(&uid);
-        let time = sync::display_time(message.envelope.received_at);
-        let time = time.get(..10).unwrap_or(&time).to_owned();
+        let time = compact_list_time(message.envelope.received_at);
+        let sender = sender_name(&message.envelope.sender);
         div()
             .id((if search { "search-hit" } else { "message-row" }, index))
             .w_full()
             .h(px(if crate::settings::prefs(cx).compact {
-                68.
+                64.
             } else {
-                84.
+                76.
             }))
             .flex()
             .items_center()
             .gap_2()
-            .pr_3()
+            .px_3()
             .cursor_pointer()
-            .border_l_4()
-            .border_color(border)
             .bg(background)
+            .border_b_1()
+            .border_color(theme::color(ColorRole::SURFACE_CONTAINER))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                let next = if *hovered {
+                    Some(index)
+                } else if this.hovered_row == Some(index) {
+                    None
+                } else {
+                    return;
+                };
+                if this.hovered_row != next {
+                    this.hovered_row = next;
+                    cx.notify();
+                }
+            }))
             .when(!search, |row| {
                 row.child(
-                    tool(
-                        ("check-message", index),
-                        if checked {
-                            "check_box"
-                        } else {
-                            "check_box_outline_blank"
-                        },
-                        "选择邮件",
-                    )
-                    .button_size(ButtonSize::ExtraSmall)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_checked(uid.clone(), cx);
-                    })),
+                    div()
+                        .id(("check-message-wrap", index))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(
+                            MaterialCheckbox::new(("check-message", index), "选择邮件")
+                                .show_label(false)
+                                .checked(checked)
+                                .on_change(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_checked(uid.clone(), cx);
+                                })),
+                        ),
                 )
             })
             .child(
                 div()
                     .w(px(6.))
                     .h(px(6.))
+                    .flex_none()
                     .rounded_full()
                     .bg(theme::color(ColorRole::PRIMARY))
                     .opacity(unread),
@@ -1262,13 +1651,13 @@ impl Mailbox {
                                     })
                                     .child(format!(
                                         "{}{}{}",
-                                        message.envelope.sender,
+                                        sender,
                                         crate::lifecycle::operation_label(&message.location, cx),
                                         if self.unified || self.search_scope == 2 {
                                             self.accounts
                                                 .iter()
                                                 .find(|(id, _)| *id == message.location.account)
-                                                .map(|(_, s)| format!(" · {}", s.address))
+                                                .map(|(_, s)| format!(" · {}", s.display_name))
                                                 .unwrap_or_default()
                                         } else {
                                             String::new()
@@ -1283,22 +1672,38 @@ impl Mailbox {
                                     .child(time),
                             ),
                     )
-                    .child(div().text_size(px(13.)).truncate().child(
-                        if message.envelope.subject.is_empty() {
-                            "（无主题）".to_owned()
-                        } else {
-                            message.envelope.subject.clone()
-                        },
-                    )),
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(if message.seen {
+                                theme::color(ColorRole::ON_SURFACE_VARIANT)
+                            } else {
+                                theme::color(ColorRole::ON_SURFACE)
+                            })
+                            .truncate()
+                            .child(if message.envelope.subject.is_empty() {
+                                "（无主题）".to_owned()
+                            } else {
+                                message.envelope.subject.clone()
+                            }),
+                    ),
             )
             .child(
-                icon(if message.flagged {
-                    "star"
-                } else {
-                    "star_outline"
-                })
-                .size(px(18.))
-                .color(star),
+                IconButton::new(
+                    ("star-message", index),
+                    icon("star").size(px(18.)),
+                    if flagged { "取消星标" } else { "添加星标" },
+                )
+                .variant(IconButtonVariant::Standard)
+                .button_size(ButtonSize::ExtraSmall)
+                .toggle(true)
+                .selected(flagged)
+                .selected_icon(filled_icon("star").size(px(18.)))
+                .disabled(search)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_message_star(star_uid.clone(), !flagged, cx);
+                })),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 if search {
@@ -1334,7 +1739,7 @@ impl Render for Mailbox {
             return div()
                 .size_full()
                 .flex()
-                .bg(theme::color(ColorRole::SURFACE))
+                .bg(theme::color(ColorRole::SURFACE_CONTAINER))
                 .text_color(theme::color(ColorRole::ON_SURFACE))
                 .child(self.sidebar(window, cx))
                 .child(
@@ -1345,11 +1750,23 @@ impl Render for Mailbox {
                         .flex()
                         .flex_col()
                         .child(self.page_bar(cx))
-                        .child(motion::page(
-                            format!("mailbox-page-{:?}", self.page),
-                            div().flex_1().min_h_0().overflow_hidden().child(content),
-                            cx,
-                        )),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .rounded_tl(px(12.))
+                                .overflow_hidden()
+                                .bg(theme::color(ColorRole::SURFACE))
+                                .child(motion::shared_axis(
+                                    format!("mailbox-page-{:?}-{}", self.page, self.page_epoch),
+                                    div()
+                                        .size_full()
+                                        .min_h_0()
+                                        .overflow_hidden()
+                                        .child(content),
+                                    cx,
+                                )),
+                        ),
                 )
                 .into_any_element();
         }
@@ -1372,57 +1789,30 @@ impl Render for Mailbox {
             .id("mail-index-focus")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::keys))
+            .relative()
             .h_full()
             .flex()
             .flex_col()
             .min_w_0()
             .min_h_0()
-            .child(
-                div()
-                    .h(px(72.))
-                    .flex_none()
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_size(px(22.))
-                            .font_weight(gpui_kit::FontWeight::BOLD)
-                            .child(if self.search_results.is_some() {
-                                "搜索结果".to_owned()
-                            } else {
-                                title.clone()
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(12.))
-                            .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
-                            .child(format!("{count} 封")),
-                    )
-                    .when(self.search_results.is_some(), |row| {
-                        row.child(
-                            tool("close-search", "close", "清除搜索")
-                                .disabled(self.busy)
-                                .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx))),
-                        )
-                    })
-                    .child(self.message_menu(cx)),
-            )
-            .child(
-                div()
-                    .px_4()
-                    .pb_3()
-                    .text_size(px(12.))
-                    .text_color(theme::color(ColorRole::PRIMARY))
-                    .child(if self.checked.is_empty() {
-                        "最近邮件 · 本地缓存".to_owned()
-                    } else {
-                        format!("已选择 {} 封", self.checked.len())
-                    }),
-            );
+            .child(self.list_header(&title, count, cx))
+            .when(self.busy, |column| {
+                column.child(
+                    div()
+                        .absolute()
+                        .top(px(64.))
+                        .left_0()
+                        .right_0()
+                        .child(gpui_kit_material::components::indeterminate_progress_with_label(
+                            "mail-list-loading",
+                            "正在同步邮件",
+                            cx,
+                        )),
+                )
+            })
+            .when(self.confirm_delete == Some(ActionScope::Checked), |column| {
+                column.child(self.delete_confirmation(ActionScope::Checked, cx))
+            });
         if count == 0 {
             list = list.child(
                 div()
@@ -1439,94 +1829,102 @@ impl Render for Mailbox {
                     }),
             );
         } else {
-            list = list.child(
-                uniform_list(
-                    "message-index",
-                    count,
-                    cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
-                        if range.end >= this.messages().len().saturating_sub(5)
-                            && this.can_load_more()
-                        {
-                            let entity = cx.weak_entity();
-                            cx.defer(move |cx| {
-                                let _ = entity.update(cx, |this, cx| this.load_more(cx));
-                            });
-                        }
-                        range
-                            .map(|index| {
-                                if let Some(results) = &this.search_results {
-                                    this.message_row(
-                                        index,
-                                        &results[index].message,
-                                        true,
-                                        window,
-                                        cx,
-                                    )
-                                    .into_any_element()
-                                } else {
-                                    this.message_row(
-                                        index,
-                                        &this.messages()[index],
-                                        false,
-                                        window,
-                                        cx,
-                                    )
-                                    .into_any_element()
+            list = list.child(motion::page(
+                format!("folder-list-{}", self.folder_epoch),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        uniform_list(
+                            "message-index",
+                            count,
+                            cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+                                if range.end >= this.messages().len().saturating_sub(5)
+                                    && this.can_load_more()
+                                {
+                                    let entity = cx.weak_entity();
+                                    cx.defer(move |cx| {
+                                        let _ = entity.update(cx, |this, cx| this.load_more(cx));
+                                    });
                                 }
-                            })
-                            .collect()
-                    }),
-                )
-                .track_scroll(&self.scroll)
-                .flex_1()
-                .min_h_0(),
+                                range
+                                    .map(|index| {
+                                        if let Some(results) = &this.search_results {
+                                            this.message_row(
+                                                index,
+                                                &results[index].message,
+                                                true,
+                                                window,
+                                                cx,
+                                            )
+                                            .into_any_element()
+                                        } else {
+                                            this.message_row(
+                                                index,
+                                                &this.messages()[index],
+                                                false,
+                                                window,
+                                                cx,
+                                            )
+                                            .into_any_element()
+                                        }
+                                    })
+                                    .collect()
+                            }),
+                        )
+                        .track_scroll(&self.scroll)
+                        .flex_1()
+                        .min_h_0(),
+                    ),
+                cx,
+            ));
+        }
+        if self.list_load_failed || (!self.list_exhausted && self.search_results.is_none()) {
+            list = list.child(
+                div()
+                    .h(px(40.))
+                    .flex_none()
+                    .px_4()
+                    .flex()
+                    .items_center()
+                    .border_t_1()
+                    .border_color(theme::color(ColorRole::OUTLINE_VARIANT))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(11.))
+                            .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
+                            .child(if self.list_load_failed {
+                                "加载失败，已保留列表"
+                            } else {
+                                "向下滚动加载更多"
+                            }),
+                    )
+                    .when(
+                        self.list_load_failed && self.search_results.is_none(),
+                        |row| {
+                            row.child(
+                                quiet("retry-list-load", "重试加载")
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.list_load_failed = false;
+                                        this.load_more(cx);
+                                    })),
+                            )
+                        },
+                    ),
             );
         }
-        list = list.child(
-            div()
-                .h(px(48.))
-                .flex_none()
-                .px_3()
-                .flex()
-                .items_center()
-                .border_t_1()
-                .border_color(theme::color(ColorRole::OUTLINE_VARIANT))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(11.))
-                        .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
-                        .child(if self.busy {
-                            "正在更新…"
-                        } else if self.search_results.is_some() {
-                            "本地搜索结果"
-                        } else if self.list_load_failed {
-                            "加载失败，已保留列表"
-                        } else if self.list_exhausted {
-                            "已显示全部本地邮件"
-                        } else {
-                            "向下滚动加载更多"
-                        }),
-                )
-                .when(
-                    self.list_load_failed && self.search_results.is_none(),
-                    |row| {
-                        row.child(
-                            quiet("retry-list-load", "重试加载")
-                                .disabled(self.busy)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.list_load_failed = false;
-                                    this.load_more(cx);
-                                })),
-                        )
-                    },
-                ),
-        );
         let wide = window.bounds().size.width >= px(1050.);
         let inline = self.inline.as_ref().filter(|inline| {
             super::inline_matches_selection(inline.location.as_ref(), self.selected_location())
         });
-        let disabled = self.busy || self.search_results.is_some() || self.targets().is_empty();
+        let selected_message = self.selected_message();
+        let selected_flagged = selected_message.is_some_and(|message| message.flagged);
+        let selected_location = selected_message.map(|message| message.location.clone());
+        let detail_disabled = self.search_results.is_some() || selected_message.is_none();
         let mut detail = div()
             .h_full()
             .flex()
@@ -1541,7 +1939,7 @@ impl Render for Mailbox {
                 .px_4()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap_2()
                 .border_b_1()
                 .border_color(theme::color(ColorRole::OUTLINE_VARIANT))
                 .when(!wide, |row| {
@@ -1554,14 +1952,25 @@ impl Render for Mailbox {
                         )),
                     )
                 })
+                .child({
+                    let reader = inline.map(|inline| inline.view.clone());
+                    MaterialButton::new("reply-inline")
+                        .variant(ButtonVariant::Tonal)
+                        .shape(ButtonShape::Round)
+                        .button_size(ButtonSize::ExtraSmall)
+                        .icon(icon("reply"))
+                        .child("回复")
+                        .disabled(reader.is_none())
+                        .on_click(move |_, _, cx| {
+                            if let Some(reader) = &reader {
+                                reader.update(cx, |reader, cx| {
+                                    reader.compose(crate::reply::ReplyMode::Reply, cx)
+                                });
+                            }
+                        })
+                })
                 .children(
                     [
-                        (
-                            "reply-inline",
-                            "回复",
-                            "reply",
-                            crate::reply::ReplyMode::Reply,
-                        ),
                         (
                             "reply-all-inline",
                             "回复全部",
@@ -1589,70 +1998,67 @@ impl Render for Mailbox {
                     }),
                 )
                 .child(div().flex_1())
-                .when(self.undo_flags.is_some(), |row| {
+                .when(!wide, |row| {
+                    let location = selected_location.clone();
                     row.child(
-                        quiet("undo-flags", "撤销标记")
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.undo_flags(cx))),
+                        IconButton::new(
+                            "star-selected-narrow",
+                            icon("star").size(px(20.)),
+                            if selected_flagged {
+                                "取消星标"
+                            } else {
+                                "添加星标"
+                            },
+                        )
+                        .variant(IconButtonVariant::Standard)
+                        .button_size(ButtonSize::Small)
+                        .toggle(true)
+                        .selected(selected_flagged)
+                        .selected_icon(filled_icon("star").size(px(20.)))
+                        .disabled(detail_disabled)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(location) = location.clone() {
+                                this.toggle_message_star(location, !selected_flagged, cx);
+                            }
+                        })),
                     )
                 })
-                .child(
-                    tool("mark-seen", "mark_email_read", "标为已读")
-                        .disabled(disabled)
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.apply_flags(Some(true), None, cx)),
-                        ),
-                )
-                .child(
+                .child(tipped(
+                    "tip-archive-selected",
+                    "归档",
                     tool("archive-selected", "archive", "归档")
-                        .disabled(disabled)
-                        .on_click(cx.listener(|this, _, _, cx| this.move_selected(false, cx))),
-                )
-                .child(
-                    tool("delete-selected", "delete", "删除邮件（同步服务器）")
-                        .disabled(disabled)
+                        .disabled(detail_disabled)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm_delete = !this.confirm_delete;
+                            this.move_scope(ActionScope::Selected, false, cx)
+                        })),
+                ))
+                .child(tipped(
+                    "tip-delete-selected",
+                    "删除邮件",
+                    tool("delete-selected", "delete", "删除邮件（同步服务器）")
+                        .disabled(detail_disabled)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm_delete =
+                                if this.confirm_delete == Some(ActionScope::Selected) {
+                                    None
+                                } else {
+                                    Some(ActionScope::Selected)
+                                };
                             cx.notify();
                         })),
-                ),
+                ))
+                .child(tipped(
+                    "tip-open-inline-window",
+                    "在独立窗口阅读",
+                    tool("open-inline-window", "open_in_new", "在独立窗口阅读")
+                        .disabled(inline.is_none())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_inline_in_window(cx);
+                        })),
+                )),
         );
-        if self.confirm_delete {
-            detail = detail.child(motion::enter(
-                "mail-delete-enter",
-                div()
-                    .px_4()
-                    .py_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .bg(theme::color(ColorRole::ERROR_CONTAINER))
-                    .child(div().flex_1().text_sm().child(
-                        if !self.unified
-                            && self.selected_folder.as_deref()
-                                == mail_service::folders::trash(&self.folders, None).as_deref()
-                        {
-                            format!(
-                                "从服务器永久删除 {} 封邮件？此操作无法撤销。",
-                                self.targets().len()
-                            )
-                        } else {
-                            format!("将 {} 封邮件移到服务器垃圾箱？", self.targets().len())
-                        },
-                    ))
-                    .child(
-                        quiet("confirm-delete", "确认删除")
-                            .disabled(disabled)
-                            .on_click(cx.listener(|this, _, _, cx| this.move_selected(true, cx))),
-                    )
-                    .child(quiet("cancel-delete", "取消").on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.confirm_delete = false;
-                            cx.notify();
-                        },
-                    ))),
-                cx,
-            ));
+        if self.confirm_delete == Some(ActionScope::Selected) {
+            detail = detail.child(self.delete_confirmation(ActionScope::Selected, cx));
         }
         detail = if let Some(inline) = inline {
             detail.child(motion::page(
@@ -1660,6 +2066,87 @@ impl Render for Mailbox {
                 div().flex_1().min_h_0().child(inline.view.clone()),
                 cx,
             ))
+        } else if let Some(message) = selected_message {
+            let sender_display = message.envelope.sender.clone();
+            let subject_display = if message.envelope.subject.is_empty() {
+                "（无主题）".to_owned()
+            } else {
+                message.envelope.subject.clone()
+            };
+            let date_display = sync::display_time(message.envelope.received_at);
+            let loading_label = if self.reading_status.is_empty() {
+                "正在加载邮件正文…".to_owned()
+            } else {
+                self.reading_status.clone()
+            };
+            detail.child(
+                div()
+                    .flex_1()
+                    .px_6()
+                    .py_5()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_size(px(24.))
+                            .font_weight(gpui_kit::FontWeight::BOLD)
+                            .child(subject_display),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .pb_4()
+                            .border_b_1()
+                            .border_color(theme::color(ColorRole::OUTLINE_VARIANT))
+                            .child(
+                                Avatar::new("loading-sender-avatar", sender_display.clone())
+                                    .monogram(single_initial(&sender_name(&sender_display)))
+                                    .size(40.),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .truncate()
+                                            .child(sender_display),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
+                                            .child(crate::ui::friendly_date_text(&date_display)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap_3()
+                            .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
+                            .when(self.read_running, |col| {
+                                col.child(
+                                    LoadingIndicator::new("mail-body-loading", "正在加载邮件正文")
+                                        .contained(true)
+                                        .size(48.),
+                                )
+                            })
+                            .child(div().text_sm().child(loading_label)),
+                    ),
+            )
         } else {
             detail.child(
                 div()
@@ -1672,11 +2159,7 @@ impl Render for Mailbox {
                     .gap_4()
                     .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
                     .child(icon("drafts").size(px(40.)))
-                    .child(if self.selected_location().is_some() {
-                        self.reading_status.clone()
-                    } else {
-                        "选择一封邮件，开始阅读".into()
-                    }),
+                    .child("选择一封邮件，开始阅读"),
             )
         };
         let mut detail = if let Some(confirmation) = &self.sent_confirmation {
@@ -1696,11 +2179,11 @@ impl Render for Mailbox {
         {
             list = editor.update(cx, |editor, cx| editor.workspace_list(window, cx));
         }
-        let available = window.bounds().size.width.as_f32() - 216.;
+        let available = window.bounds().size.width.as_f32() - 224.;
         self.list_width = self.list_width.clamp(300., (available - 420.).max(300.));
         if let Some(editor) = self.composer.as_ref() {
             let width = if wide {
-                available - self.list_width - 5.
+                available - self.list_width - 12.
             } else {
                 available
             };
@@ -1717,11 +2200,22 @@ impl Render for Mailbox {
             })
             .into_any_element();
         }
-        let body = if wide {
+        let handle_opacity = motion::value(
+            "mail-pane-divider-hover",
+            if self.divider_hovered || self.resize_start.is_some() {
+                1.
+            } else {
+                0.
+            },
+            MotionToken::FastEffects,
+            window,
+            cx,
+        )
+        .clamp(0., 1.);
+        let body_inner = if wide {
             div()
+                .size_full()
                 .flex()
-                .flex_1()
-                .min_h_0()
                 .child(
                     div()
                         .w(px(self.list_width))
@@ -1732,11 +2226,20 @@ impl Render for Mailbox {
                 .child(
                     div()
                         .id("mail-pane-divider")
-                        .w(px(5.))
+                        .w(px(7.))
                         .h_full()
                         .flex_none()
                         .cursor_col_resize()
-                        .bg(theme::color(ColorRole::OUTLINE_VARIANT))
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if this.divider_hovered != *hovered {
+                                this.divider_hovered = *hovered;
+                                cx.notify();
+                            }
+                        }))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -1744,6 +2247,21 @@ impl Render for Mailbox {
                                     Some((event.position.x.as_f32(), this.list_width));
                                 cx.notify();
                             }),
+                        )
+                        .child(
+                            div()
+                                .w(px(1.))
+                                .h_full()
+                                .bg(theme::color(ColorRole::OUTLINE_VARIANT)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .w(px(3.))
+                                .h(px(36.))
+                                .rounded_full()
+                                .bg(theme::color(ColorRole::PRIMARY))
+                                .opacity(handle_opacity),
                         ),
                 )
                 .child(
@@ -1759,14 +2277,25 @@ impl Render for Mailbox {
                 self.page != Page::Drafts || !editor.read(cx).workspace_list_visible()
             })
         {
-            div().flex_1().min_h_0().child(detail)
+            div().size_full().child(detail)
         } else {
-            div().flex_1().min_h_0().child(list)
+            div().size_full().child(list)
         };
+        let body = div()
+            .flex_1()
+            .min_h_0()
+            .rounded_tl(px(12.))
+            .overflow_hidden()
+            .bg(theme::color(ColorRole::SURFACE))
+            .child(motion::shared_axis(
+                format!("mailbox-page-{:?}-{}", self.page, self.page_epoch),
+                body_inner,
+                cx,
+            ));
         div()
             .size_full()
             .flex()
-            .bg(theme::color(ColorRole::SURFACE))
+            .bg(theme::color(ColorRole::SURFACE_CONTAINER))
             .text_color(theme::color(ColorRole::ON_SURFACE))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
@@ -1775,7 +2304,7 @@ impl Render for Mailbox {
                 if let Some((start, width)) = this.resize_start {
                     this.list_width = (width + event.position.x.as_f32() - start).clamp(
                         300.,
-                        (window.bounds().size.width.as_f32() - 216. - 420.).max(300.),
+                        (window.bounds().size.width.as_f32() - 224. - 420.).max(300.),
                     );
                     cx.notify();
                 }
@@ -1797,19 +2326,13 @@ impl Render for Mailbox {
             .child(self.sidebar(window, cx))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
                     .flex()
                     .flex_col()
                     .child(self.topbar(&title, wide, cx))
-                    .when(self.filters_open && self.page != Page::Drafts, |column| {
-                        column.child(motion::enter(
-                            "search-filter-enter",
-                            div().flex_none().child(self.search_filters(cx)),
-                            cx,
-                        ))
-                    })
                     .when(self.confirm_resend.is_some(), |column| {
                         column.child(motion::enter(
                             "resend-confirm-enter",
@@ -1820,20 +2343,36 @@ impl Render for Mailbox {
                     .child(body)
                     .child(
                         div()
-                            .min_h(px(28.))
-                            .max_h(px(80.))
+                            .h(px(28.))
                             .flex_none()
-                            .px_4()
-                            .py_1()
+                            .pl_2()
+                            .pr_3()
                             .flex()
                             .items_center()
+                            .gap_2()
                             .text_size(px(11.))
                             .text_color(theme::color(ColorRole::ON_SURFACE_VARIANT))
                             .overflow_hidden()
-                            .child(self.status.clone())
+                            .child(div().truncate().child(self.status.clone()))
                             .child(div().flex_1())
                             .child(self.sync_status_popup(cx)),
-                    ),
+                    )
+                    .when(self.filters_open && self.page != Page::Drafts, |column| {
+                        column.child(
+                            div()
+                                .id("search-filters-backdrop")
+                                .absolute()
+                                .inset_0()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.filters_open = false;
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                    })
+                    .child(self.search_filters_popover(window, cx)),
             )
             .into_any_element()
     }
